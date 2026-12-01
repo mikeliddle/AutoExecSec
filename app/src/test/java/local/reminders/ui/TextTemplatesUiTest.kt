@@ -92,6 +92,9 @@ class TextTemplatesUiTest {
         }
         ui.onNodeWithText("Create template").performClick()
         ui.onNodeWithText("Template name").performTextInput("Meeting")
+        ui.onNodeWithText("{firstname}").performScrollTo().performClick()
+        ui.onNodeWithText("Template text").performScrollTo().assertTextContains("{firstname}")
+        ui.onNodeWithText("Template text").performTextClearance()
         ui.onNodeWithText("Template text").performScrollTo().performTextInput("At {time}, {name}.")
         ui.onNodeWithText("Save template").performScrollTo().performClick()
         ui.onAllNodes(hasSetTextAction()).assertCountEquals(2)

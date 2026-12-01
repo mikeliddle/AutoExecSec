@@ -113,7 +113,6 @@ internal fun BroadcastScreen(model: ReminderViewModel, state: UiState, openPeopl
         Details("Consent, carrier & privacy") { safety() }
         if (active) Text("Finish or stop the active announcement before preparing another.")
     } else {
-        var consent by remember(preview.id) { mutableStateOf(false) }
         var terms by remember(preview.id) { mutableStateOf(false) }
         val sim = state.capabilities?.subscriptions?.singleOrNull { it.id == preview.subscriptionId }
         val ready = state.capabilities?.ready == true && sim != null &&
@@ -143,20 +142,19 @@ internal fun BroadcastScreen(model: ReminderViewModel, state: UiState, openPeopl
             OutlinedButton(onClick = openSetup, enabled = !state.busy) { Text("Set up sending") }
         }
         safety()
-        Acknowledgment(consent, { consent = it }, !state.busy,
-            "I verified every number and consent for these intended messages, excluded opt-outs, and will honor opt-outs and applicable law.")
         Acknowledgment(terms, { terms = it }, !state.busy,
             "I checked my actual carrier/plan terms for this use and accept the carrier, Android, charges and privacy warnings above. " +
                 "Consent/unlimited texting are not permission for bulk sending; these disclaimers grant no permission or legal waiver.")
-        Button(onClick = { confirm = true }, enabled = !state.busy && !active && ready && consent && terms,
+        Button(onClick = { confirm = true }, enabled = !state.busy && !active && ready && terms,
             modifier = Modifier.fillMaxWidth()) { Text("Send ${preview.recipients.size} separate SMS") }
         TextButton(onClick = { model.clearBroadcastPreview(); confirm = false }, enabled = !state.busy) { Text("Back to compose") }
         if (confirm) Confirm("Send announcement?",
             "Authorize ${preview.recipients.size} separate SMS (${preview.totalSegments} segments) through ${sim?.label}. " +
+                "Confirm every number and recipient consent, exclude opt-outs and honor applicable law. " +
                 "Minimum delay: ${preview.delaySeconds} seconds after each recipient's submission results. " +
                 "They may continue in the background under the shared local throttle until the displayed expiry. " +
                 "Stop affects only queued sends; submitted texts cannot be recalled. Delivery and carrier acceptance are not guaranteed.",
-            "Send announcement", { confirm = false }, { model.approveBroadcast(consent && terms) })
+            "Send announcement", { confirm = false }, { model.approveBroadcast(terms) })
     }
 
     if (batches.isNotEmpty()) {

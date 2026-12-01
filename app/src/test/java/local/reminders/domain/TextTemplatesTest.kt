@@ -4,6 +4,27 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TextTemplatesTest {
+    @Test fun recommendedFieldsMapPerAppointmentWithLegacyCapitalizationAndManualFallbacks() {
+        val appointment = java.time.ZonedDateTime.parse("2030-05-03T19:00:00-04:00")
+        val alex = Recipient("alex", "Alex Example", "+12025550101", "Alex", "Example")
+        val sam = Recipient("sam", "Sam Other", "+12025550102", "Sam", "Other")
+        val body = "{firstname} {FirstName} {lastname} {date} {time} {dayPeriod} {name} {room} {room}"
+        val template = ScheduledTemplate(TextTemplate("visit", "Visit", body))
+        assertEquals(listOf("room"), template.manualFields(listOf(alex), appointment))
+        assertEquals("Alex Alex Example 2030-05-03 7:00 PM tonight Alex Example A2 A2",
+            template.copy(values = mapOf("room" to "A2")).render(listOf(alex), appointment))
+        assertEquals(listOf("lastname", "room"), template.manualFields(listOf(alex, sam), appointment))
+        assertThrows(IllegalArgumentException::class.java) {
+            template.copy(values = mapOf("room" to "A2")).render(listOf(alex, sam), appointment)
+        }
+        val manual = template.copy(values = mapOf("lastname" to "guests", "room" to "A2", "firstname" to "WRONG"))
+        assertTrue(manual.render(listOf(alex, sam), appointment).startsWith("Alex, Sam Alex, Sam guests"))
+        assertEquals(listOf("lastname", "room"),
+            template.manualFields(listOf(alex.copy(lastName = null)), appointment))
+        assertEquals("Alex 2030-05-03", Templates.render("{firstname} {date}", listOf(alex), appointment))
+        assertThrows(IllegalArgumentException::class.java) { Templates.render("{date}", listOf(alex)) }
+    }
+
     @Test fun scheduledTemplatesResolveAppointmentFieldsAndRequireBatchValues() {
         val appointment = java.time.ZonedDateTime.parse("2030-05-03T19:00:00Z")
         val alex = Recipient("alex", "Alex Example", "+12025550101")

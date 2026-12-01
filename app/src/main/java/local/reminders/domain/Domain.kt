@@ -252,11 +252,10 @@ object Importer {
 
 object Templates {
     private val tokens = Regex("\\{([^{}]+)\\}")
-    internal val recipientAndTimeFields = setOf("firstName", "FirstName", "Firstname", "LastName", "time", "dayPeriod")
     fun validate(template: String) {
         require(template.isNotBlank() && template.length <= 1200) { "Template must contain 1-1200 characters." }
-        require(tokens.findAll(template).all { it.groupValues[1] in recipientAndTimeFields }) {
-            "Supported tokens: {FirstName}, {firstName}, {Firstname}, {LastName}, {time}, {dayPeriod}."
+        require(tokens.findAll(template).all { AppointmentVariables.supported(it.groupValues[1]) }) {
+            "Supported tokens: {firstname}, {lastname}, {date}, {time}, {dayPeriod}, {name} (any capitalization)."
         }
         val plain = tokens.replace(template, "")
         require('{' !in plain && '}' !in plain) { "Template contains unmatched braces." }
@@ -269,8 +268,7 @@ object Templates {
     fun render(template: String, people: List<Recipient>, appointment: ZonedDateTime? = null): String {
         validate(template)
         require(people.isNotEmpty()) { "Resolve every recipient before rendering." }
-        val firstNames = people.joinToString(", ") { it.firstName ?: it.name.trim().split(Regex("\\s+")).first() }
-        val surname = if (tokens.findAll(template).any { it.groupValues[1] == "LastName" }) {
+        if (tokens.findAll(template).any { it.groupValues[1].equals("lastname", true) }) {
             require(people.all { !it.lastName.isNullOrBlank() }) {
                 "Add an explicit last name in People for every recipient before using {LastName}."
             }
@@ -278,23 +276,11 @@ object Templates {
             require(names.size == 1) {
                 "Surnames do not match. Choose a template using {FirstName} instead of {LastName}, then review again."
             }
-            names.single()
-        } else ""
-        val replacements = mapOf(
-            "firstName" to firstNames, "FirstName" to firstNames, "Firstname" to firstNames,
-            "LastName" to surname
-        )
+        }
         return tokens.replace(template) {
             val token = it.groupValues[1]
-            when (token) {
-                "time", "dayPeriod" -> {
-                    val time = requireNotNull(appointment) {
-                        "No appointment time is available for Announcements. Remove {time}/{dayPeriod}, or use an appointment reminder."
-                    }
-                    if (token == "time") time.format(DateTimeFormatter.ofPattern("h:mm a", Locale.US))
-                    else if (time.hour >= 18) "tonight" else "today"
-                }
-                else -> replacements.getValue(token)
+            requireNotNull(AppointmentVariables.value(token, people, appointment)) {
+                "No appointment date/time is available for Announcements. Remove {date}/{time}/{dayPeriod}, or use an appointment reminder."
             }
         }
     }

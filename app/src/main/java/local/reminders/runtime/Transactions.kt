@@ -2,9 +2,20 @@ package local.reminders.runtime
 
 import local.reminders.domain.*
 import java.time.*
+import java.util.concurrent.Callable
 
 internal class Transactions(private val db: RuntimeDatabase) {
     private val dao get() = db.dao()
+
+    fun importPeople(text: String, country: String, now: Long): List<Recipient> = db.runInTransaction(Callable {
+        val people = Importer.recipients(text, country, dao.recipients().map { it.model() })
+        saveRecipients(people, now)
+        people
+    })
+
+    fun saveImportedSchedule(rows: List<ScheduleRow>) = db.runInTransaction {
+        dao.putValue(StoredValue(ScheduleDraftCodec.KEY, ScheduleDraftCodec.encode(rows)))
+    }
 
     fun saveRecipients(people: List<Recipient>, now: Long) = db.runInTransaction {
         require(people.map { it.id }.distinct().size == people.size) { "Duplicate recipient identities." }
@@ -46,6 +57,7 @@ internal class Transactions(private val db: RuntimeDatabase) {
             dao.insertReminder(it.copy(updatedAt = now))
             dao.putCoverage(Coverage(appointmentDate(it), "approved"))
         }
+        dao.deleteValue(ScheduleDraftCodec.KEY)
     }
 
     fun approveBroadcast(rows: List<ReminderEntity>, now: Long) = db.runInTransaction {
@@ -220,6 +232,14 @@ internal class Transactions(private val db: RuntimeDatabase) {
         dao.deleteUnusedBroadcastPacing()
     }
 
+    fun acknowledgeBackgroundInterruption() = db.runInTransaction {
+        require(!dao.hasUnreviewedUnknown()) { "Review uncertain message outcomes in Queue or Announce before dismissing this interruption." }
+        require(dao.activeReminders().none { it.state == "SUBMITTING" }) {
+            "Wait for submitting messages to finish or become uncertain, then review their outcomes."
+        }
+        dao.deleteValue("background_diagnostic")
+    }
+
     fun markNoReminders(date: LocalDate) = db.runInTransaction {
         dao.putCoverage(Coverage(date.toString(), "none"))
     }
@@ -253,6 +273,7 @@ internal class Transactions(private val db: RuntimeDatabase) {
         dao.deleteUnusedBroadcastPacing()
         dao.deleteValue("settings")
         dao.deleteValue(TextTemplateStorage.KEY)
+        dao.deleteValue(ScheduleDraftCodec.KEY)
         dao.deleteValue("diagnostic")
         dao.deleteValue("background_diagnostic")
         dao.deleteValue("prompt_target")

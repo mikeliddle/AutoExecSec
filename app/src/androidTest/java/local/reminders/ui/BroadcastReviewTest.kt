@@ -20,7 +20,7 @@ import org.junit.runner.RunWith
 class BroadcastReviewTest {
     @get:Rule val ui = createComposeRule()
 
-    @Test fun separateSmsPreviewRequiresBothAcknowledgmentsAndFinalConfirmation() {
+    @Test fun separateSmsPreviewRequiresCarrierAcknowledgmentAndFinalConfirmation() {
         val model = ReminderViewModel(ApplicationProvider.getApplicationContext<ReminderApplication>())
         val preview = BroadcastPreview("synthetic-preview", listOf(
             BroadcastMessage(Recipient("alex", "Alex Example", "+12025550101"), "Hello Alex.", 1),
@@ -43,8 +43,7 @@ class BroadcastReviewTest {
         ui.onNodeWithText("Hello Sam.").assertExists()
         ui.onNodeWithText("Minimum delay: 37 seconds", substring = true).assertExists()
         ui.onNode(hasText("I verified every number", substring = true) and isToggleable())
-            .performScrollTo().performClick()
-        ui.onNodeWithText("Send 2 separate SMS").performScrollTo().assertIsNotEnabled()
+            .assertDoesNotExist()
         ui.onNode(hasText("I checked my actual carrier/plan", substring = true) and isToggleable())
             .performScrollTo().performClick()
         ui.onNodeWithText("Send 2 separate SMS").performScrollTo().assertIsEnabled().performClick()

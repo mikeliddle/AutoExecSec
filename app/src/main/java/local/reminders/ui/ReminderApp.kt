@@ -5,6 +5,7 @@ package local.reminders.ui
 import android.Manifest
 import android.app.KeyguardManager
 import android.content.Intent
+import android.content.ActivityNotFoundException
 import android.os.Build
 import android.provider.Settings
 import android.telephony.SmsManager
@@ -148,7 +149,7 @@ fun ReminderApp(model: ReminderViewModel, state: UiState, openImport: Boolean, c
                             Page.PEOPLE -> PeopleScreen(model, state, openSchedule = { open(Page.IMPORT) }) {
                                 scope.launch { scrollStates.getValue(Page.PEOPLE).animateScrollTo(0) }
                             }
-                            Page.SETUP -> SetupScreen(model, state)
+                            Page.SETUP -> SetupScreen(model, state) { open(Page.QUEUE) }
                             Page.TEMPLATES -> TextTemplatesScreen(state.textTemplates, state.busy,
                                 model::saveTextTemplate, model::deleteTextTemplate,
                                 onEditing = { editingTemplate = it },
@@ -222,7 +223,10 @@ private fun QueueScreen(model: ReminderViewModel, state: UiState, import: () -> 
         Text("Previewing is available, but approval requires phone setup.", style = MaterialTheme.typography.bodyMedium)
         OutlinedButton(onClick = setup, enabled = !state.busy) { Text("Set up sending") }
     }
-    state.diagnostic?.let { Notice("Background processing needs attention", it, true) }
+    if (state.diagnostic != null || state.backgroundInterruption != null) {
+        BackgroundStatus(state, model::refresh, model::acknowledgeBackgroundInterruption)
+        OutlinedButton(onClick = setup, enabled = !state.busy) { Text("Open setup & Android settings") }
+    }
     if (batchPending > 0) {
         Notice("Announcement in progress", "$batchPending separate SMS outcomes pending.")
         TextButton(onClick = announcements, enabled = !state.busy) { Text("View announcement outcomes") }
@@ -326,7 +330,6 @@ private fun ReviewScreen(model: ReminderViewModel, state: UiState, setup: () -> 
         emptyList<ReminderDraft>() to "Appointment date, time or zone is invalid."
     }
     val drafts = draftResult.first
-    var checked by remember(drafts, state.settings, state.scheduledTemplate) { mutableStateOf(false) }
     var confirm by remember(drafts, state.settings, state.scheduledTemplate) { mutableStateOf(false) }
     val selectedSim = state.capabilities?.subscriptions?.singleOrNull { it.id == state.settings.subscriptionId }
     val approvalReady = state.sendingReady
@@ -344,6 +347,7 @@ private fun ReviewScreen(model: ReminderViewModel, state: UiState, setup: () -> 
         draft.id to count
     }
     var unappliedEdits = false
+    ScheduleLeadTime(state, model::setLeadTime)
     ScheduleTemplatePicker(state, model::selectScheduledTemplate, templates)
     Section("Check every text", "These exact values will be frozen when approved. Changing recipient, template or appointment requires fresh approval.")
     state.review.forEachIndexed { rowIndex, row ->
@@ -366,8 +370,7 @@ private fun ReviewScreen(model: ReminderViewModel, state: UiState, setup: () -> 
             }
             TextButton(onClick = { editingTime = !editingTime }, enabled = !state.busy) { Text("Change appointment") }
             if (editingTime) {
-                OutlinedTextField(date, { date = it }, label = { Text("Date · yyyy-MM-dd") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(time, { time = it }, label = { Text("Time · HH:mm or h:mm AM/PM") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                AppointmentDateTimeInputs(date, time, !state.busy, { date = it }, { time = it })
                 OutlinedTextField(zone, { zone = it }, label = { Text("Appointment time zone") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedButton(onClick = { model.updateAppointment(row.source.line, date, time, zone) }, enabled = !state.busy) { Text("Update preview") }
             }
@@ -384,27 +387,21 @@ private fun ReviewScreen(model: ReminderViewModel, state: UiState, setup: () -> 
     if (draftResult.second != null) Notice("Preview needs attention", draftResult.second!!, true)
     if (unappliedEdits) Notice("Apply appointment edits first", "Tap Update preview for each changed appointment. Approval uses only the displayed validated preview.", true)
     if (segmentError != null) Notice("Message transport is blocked", segmentError!!, true)
-    if (state.review.any { it.recipientIds.size > 1 }) Notice("Shared conversation",
-        "Everyone sees the other recipients' numbers and replies. Replies stay in your normal Messages app. MMS may need mobile data and carrier charges. Carrier send success is not per-person delivery or proof of a shared thread. Android/carrier transport can retry or arrive late after submission; no SMS fallback or app retry.")
     if (!approvalReady) {
         Notice("Approval is blocked", state.sendingBlockers.joinToString("\n"), true)
         OutlinedButton(onClick = setup, enabled = !state.busy && !unappliedEdits) { Text("Set up sending") }
     }
     Text("SIM: ${selectedSim?.label ?: "Choose a SIM in Setup"}" +
         (if (state.capabilities?.subscriptions?.size == 1 && selectedSim != null) " (only active SIM, selected automatically for new approvals)" else "") +
-        "\nLead time: ${state.settings.leadMinutes} minutes",
+        "\nLead time: ${state.leadTimeInput ?: state.settings.leadMinutes} minutes",
         style = MaterialTheme.typography.bodyMedium)
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Checkbox(checked, { checked = it })
-        Text("I checked every number, message and time. I authorize automatic SMS or shared group MMS as previewed through this SIM, including number/reply visibility for groups. Carrier charges may apply.",
-            style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-    }
     Button(onClick = { confirm = true }, modifier = Modifier.fillMaxWidth(),
-        enabled = !state.busy && checked && !unappliedEdits && drafts.isNotEmpty() && draftResult.second == null && segmentError == null && approvalReady) {
+        enabled = !state.busy && !unappliedEdits && drafts.isNotEmpty() && draftResult.second == null && segmentError == null && approvalReady) {
         Text("Approve ${state.review.size} reminders")
     }
     TextButton(onClick = model::backToTable, enabled = !state.busy) { Text("Back to table") }
-    if (confirm) Confirm("Approve automated sending?", "Approve ${state.review.size} frozen reminders. They may send unattended at the reviewed times, through the selected SIM. Submission is not a guarantee of delivery.",
+    if (confirm) Confirm("Approve automated sending?", "Approve ${state.review.size} frozen reminders. They may send unattended at the reviewed times, through the selected SIM. Submission is not a guarantee of delivery." +
+        if (drafts.any { it.group }) " Group MMS shares recipients' numbers and replies. Carrier charges may apply." else "",
         "Approve reminders", { confirm = false },
         { model.approve(drafts, state.settings.subscriptionId, state.scheduledTemplate, approved) })
     selecting?.let { (line, member) ->
@@ -419,6 +416,17 @@ private fun ReviewScreen(model: ReminderViewModel, state: UiState, setup: () -> 
                 }
             }, confirmButton = { TextButton(onClick = { selecting = null }) { Text("Close") } })
     }
+}
+
+@Composable
+internal fun ScheduleLeadTime(state: UiState, change: (String) -> Unit) {
+    val error = try { state.leadMinutes(); null } catch (e: IllegalArgumentException) { e.message }
+    OutlinedTextField(state.leadTimeInput ?: state.settings.leadMinutes.toString(), change,
+        label = { Text("Lead time (minutes)") }, enabled = !state.busy, singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        isError = error != null,
+        supportingText = { Text(error ?: "For this batch. Approved messages keep their frozen send times.") },
+        modifier = Modifier.fillMaxWidth())
 }
 
 @Composable
@@ -437,9 +445,16 @@ internal fun ScheduleTemplatePicker(state: UiState, select: (ScheduledTemplate?)
         }
     }
     if (active != null) {
-        Text("Applies only to this batch. Appointment time and supported name fields fill in for each reminder.")
-        if (active.fields.isNotEmpty()) Text("These values are shared by all reminders in this batch.")
-        active.fields.forEach { field ->
+        val manual = state.review.flatMap { row ->
+            val people = row.recipientIds.mapNotNull { id -> state.recipients.singleOrNull { it.id == id } }
+            val appointment = try { Importer.appointment(row.source) } catch (_: IllegalArgumentException) { null }
+                catch (_: DateTimeException) { null }
+            active.manualFields(people, appointment)
+        }.distinct().ifEmpty { if (state.review.isEmpty()) active.fields else emptyList() }
+        val automatic = TextTemplates.variables(active.definition.body).filter(AppointmentVariables::supported)
+        if (automatic.isNotEmpty()) Text("Automatic per appointment: ${automatic.joinToString()}. Date uses yyyy-MM-dd; time includes AM/PM.")
+        if (manual.isNotEmpty()) Text("Enter custom or unavailable values below. A missing or non-shared surname is never guessed. Values apply only where automatic data is unavailable, across this batch.")
+        manual.forEach { field ->
             OutlinedTextField(active.values[field].orEmpty(), { select(active.copy(values = active.values + (field to it))) },
                 label = { Text(field) }, enabled = !state.busy, modifier = Modifier.fillMaxWidth())
         }
@@ -457,7 +472,7 @@ internal fun ScheduleTemplatePicker(state: UiState, select: (ScheduledTemplate?)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SetupScreen(model: ReminderViewModel, state: UiState) {
+private fun SetupScreen(model: ReminderViewModel, state: UiState, openQueue: () -> Unit) {
     val context = LocalContext.current
     val preferences = state.settings.copy(subscriptionId = -1, subscriptionAutomatic = false)
     var settings by remember(preferences) { mutableStateOf(preferences) }
@@ -472,6 +487,17 @@ private fun SetupScreen(model: ReminderViewModel, state: UiState) {
     var simPicker by remember { mutableStateOf(false) }
     var templateCount by remember { mutableStateOf("2") }
     var groupTemplate by remember { mutableStateOf("") }
+    var settingsError by remember { mutableStateOf<String?>(null) }
+    fun openSettings(intent: Intent) {
+        try {
+            context.startActivity(intent)
+            settingsError = null
+        } catch (_: ActivityNotFoundException) {
+            settingsError = "This Android settings screen is unavailable. Open system Settings, then Apps → Auto ExecSec, and review Permissions, Notifications and Battery."
+        } catch (_: SecurityException) {
+            settingsError = "Android blocked this settings screen. Open system Settings → Apps → Auto ExecSec manually."
+        }
+    }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { model.refresh() }
     Section("Phone setup", "Needed to approve messages for automatic sending.")
     Notice(if (state.sendingReady) "Ready to send approved messages" else "Setup needs attention",
@@ -484,13 +510,27 @@ private fun SetupScreen(model: ReminderViewModel, state: UiState) {
         permission.launch(needed.toTypedArray())
     }, enabled = !state.busy) { Text("Request SMS, SIM & notification access") }
     if (Build.VERSION.SDK_INT >= 31) OutlinedButton(onClick = {
-        context.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, "package:${context.packageName}".toUri()))
+        openSettings(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, "package:${context.packageName}".toUri()))
     }) { Text("Open exact-alarm access") }
     OutlinedButton(onClick = {
-        context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+        openSettings(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
     }) { Text("Open notification settings") }
     }
     if (state.sendingReady) Details("Manage Android access") { phoneAccess() } else phoneAccess()
+    BackgroundStatus(state, model::refresh, model::acknowledgeBackgroundInterruption)
+    if (state.backgroundInterruption != null) {
+        OutlinedButton(onClick = openQueue, enabled = !state.busy) { Text("Review message outcomes") }
+    }
+    if (state.capabilities?.backgroundRestricted == true) {
+        Notice("Android restricts background activity",
+            "Android currently reports this app as background restricted. In app settings, review Battery and allow background activity if appropriate. This can prevent scheduled work.", true)
+    }
+    OutlinedButton(onClick = {
+        openSettings(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:${context.packageName}".toUri()))
+    }, enabled = !state.busy) { Text("Open Android app settings") }
+    Text("Settings are checked again when you return. For Samsung, also review Battery → Background usage limits and remove Auto ExecSec from sleeping/deep sleeping apps if listed. Labels vary by Android version. A past interruption alone does not establish a battery problem.",
+        style = MaterialTheme.typography.bodySmall)
+    settingsError?.let { Notice("Open settings manually", it, true) }
     Details("Permission & carrier help") {
         Text("SMS access requires installer allowlisting and Android approval; sideloading alone is not enough. No default SMS role, app internet, contacts or inbox access. Groups use carrier MMS, not RCS; replies stay in Messages.")
     }
@@ -622,7 +662,6 @@ private fun SetupScreen(model: ReminderViewModel, state: UiState) {
             }
         })
     HorizontalDivider()
-    state.diagnostic?.let { diagnostic -> Details("Background diagnostic") { Notice("Background processing needs attention", diagnostic, true) } }
     Details("Delete local data") {
     Text("Submitted texts cannot be recalled. Active submissions and unreviewed uncertain outcomes block full deletion; review them in Queue first.")
     OutlinedButton(onClick = { deletion = "history" }, enabled = !state.busy) { Text("Delete completed history") }
@@ -642,6 +681,27 @@ private fun SetupScreen(model: ReminderViewModel, state: UiState) {
     HorizontalDivider()
     AboutSection()
     LicenseNotices()
+}
+
+@Composable
+internal fun BackgroundStatus(state: UiState, recheck: () -> Unit, dismissPast: () -> Unit) {
+    state.diagnostic?.let { Notice("Scheduling needs attention", it, true) }
+    state.backgroundInterruption?.let {
+        Notice("Previous background task interrupted",
+            "$it\nThis notice records a past failure and may remain after the cause has gone away. Rechecking restores alarms for already-approved messages; it never resubmits unknown outcomes.", true)
+    }
+    if (state.diagnostic != null || state.backgroundInterruption != null) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = recheck, enabled = !state.busy) { Text("Recheck scheduling") }
+            if (state.backgroundInterruption != null) TextButton(onClick = dismissPast,
+                enabled = !state.busy && state.diagnostic == null &&
+                    state.reminders.none { it.state == ReminderState.SUBMITTING ||
+                        (it.state == ReminderState.UNCERTAIN && !it.reviewed) }) { Text("Dismiss past interruption") }
+        }
+        if (state.backgroundInterruption != null) Text(
+            "Dismissal requires a successful scheduling check and review of uncertain outcomes in Queue and Announce. It never changes message outcomes or authorizes another send.",
+            style = MaterialTheme.typography.bodySmall)
+    }
 }
 
 @Composable

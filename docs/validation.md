@@ -6,6 +6,14 @@ bounded to their source/APK snapshots, not general reliability certification.
 Device identities, hands-on test dates and personal operating details are
 intentionally omitted. Historical commits are not rewritten by this cleanup.
 
+## Scheduling, template and import refinements
+
+The local JVM suite passes 124 tests with no failures, errors or skips, including shared add/edit calendar and clock controls, 12/24-hour preference, large-font reachability, batch lead-time bounds, retained explicit defaults, suggested/automatic template fields and manual fallbacks, explicit approval without the consent checkbox, and background-interruption recovery guards. The debug APK and instrumentation APK build; Android lint reports no errors.
+
+Import regressions use isolated in-memory Room and synthetic CSVs. They verify immediate People persistence without Save, exact-identity reimport, retained unrelated manual rows, all-or-nothing rejection, selected-file read-to-save chaining for both tables, normalized Schedule persistence/restoration with captured zone, explicit replacement/cancellation, no import-created queue or approved coverage, and unchanged frozen payloads. Updating an existing recipient still cancels affected pending approvals. Successful appointment approval and full local-data deletion remove the stored imported schedule. Production uses the existing SQLCipher database; these JVM checks do not establish physical-device encrypted draft reopening.
+
+Before the automatic-import persistence changes, three focused instrumentation tests passed on a physical Android 10/API 29 phone, using only synthetic in-memory surfaces: calendar selection, clock confirmation, automatic/manual batch-template fields, lead-time editing and Announcement confirmation. Calendar/clock screenshots were inspected. That debug update preserved installed app data; SMS and phone-state permissions remained denied and SIM slots were absent. No live send, queue approval, device-setting change or data clearing was performed. These checks do not establish alarm/carrier reliability or the cause of the reported Samsung interruption. Broader TalkBack and physical large-font coverage remain unverified.
+
 ## Current application identity and local checks
 
 Production uses `fyi.mllab.autoexecsec`; debug uses

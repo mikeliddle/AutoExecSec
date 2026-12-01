@@ -196,6 +196,44 @@ internal object PeopleCodec {
         }
     }
 }
+
+internal object ScheduleDraftCodec {
+    const val KEY = "imported-schedule"
+
+    fun encode(rows: List<ScheduleRow>): String {
+        require(rows.size in 1..Limits.MAX_BATCH) { "Import 1-${Limits.MAX_BATCH} appointments." }
+        return JSONArray().apply {
+            rows.forEach { row ->
+                require(row.hints.size in 1..Limits.MAX_GROUP && row.hints.all { it.isNotBlank() }) {
+                    "Each appointment needs 1-${Limits.MAX_GROUP} recipient names or IDs."
+                }
+                Importer.appointment(row)
+                put(JSONObject().apply {
+                    put("line", row.line); put("hints", JSONArray(row.hints))
+                    put("date", row.date); put("time", row.time); put("zone", row.zone)
+                    put("nameOnly", row.nameOnly)
+                })
+            }
+        }.toString()
+    }
+
+    fun decode(raw: String?): List<ScheduleRow> {
+        if (raw == null) return emptyList()
+        val array = JSONArray(raw)
+        val rows = (0 until array.length()).map { index ->
+            val row = array.getJSONObject(index)
+            val hints = row.getJSONArray("hints").let { values ->
+                (0 until values.length()).map(values::getString)
+            }
+            require(hints.isNotEmpty()) { "Stored appointment has no recipient." }
+            ScheduleRow(row.getInt("line"), hints.first(), row.getString("date"), row.getString("time"),
+                row.getString("zone"), row.getBoolean("nameOnly"), hints.drop(1))
+        }
+        encode(rows)
+        return rows
+    }
+}
+
 internal fun results(raw: String, parts: Int): MutableList<Int?> {
     val array = JSONArray(raw)
     return MutableList(parts) { if (it >= array.length() || array.isNull(it)) null else array.getInt(it) }

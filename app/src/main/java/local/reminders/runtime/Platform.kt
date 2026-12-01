@@ -56,7 +56,9 @@ internal class Platform(private val context: Context) {
         if (!exactAllowed()) blockers += "Allow exact alarms for approved reminder times."
         if (!notificationAllowed(INPUT_CHANNEL)) blockers += "Allow schedule-input notifications."
         if (!notificationAllowed(STATUS_CHANNEL)) blockers += "Allow dispatch-status notifications."
-        return Capabilities(blockers.distinct(), sims, mms = sims.associate { it.id to mmsCapability(it.id) })
+        return Capabilities(blockers.distinct(), sims, mms = sims.associate { it.id to mmsCapability(it.id) },
+            backgroundRestricted = Build.VERSION.SDK_INT >= 28 &&
+                context.getSystemService(ActivityManager::class.java)?.isBackgroundRestricted == true)
     }
 
     private fun mmsCapability(id: Int): MmsCapability = try {

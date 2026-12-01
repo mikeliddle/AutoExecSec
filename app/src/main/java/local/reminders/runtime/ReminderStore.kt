@@ -24,7 +24,13 @@ class ReminderStore internal constructor(private val database: () -> RuntimeData
     suspend fun coveredDates(): Set<LocalDate> = withContext(Dispatchers.IO) {
         database().dao().coverage().map { LocalDate.parse(it.date) }.toSet()
     }
+    suspend fun importedSchedule(): List<ScheduleRow> = withContext(Dispatchers.IO) {
+        ScheduleDraftCodec.decode(database().dao().value(ScheduleDraftCodec.KEY))
+    }
     suspend fun diagnostic(): String? = withContext(Dispatchers.IO) {
-        database().dao().value("background_diagnostic") ?: database().dao().value("diagnostic")
+        database().dao().value("diagnostic")
+    }
+    suspend fun backgroundDiagnostic(): String? = withContext(Dispatchers.IO) {
+        database().dao().value("background_diagnostic")
     }
 }

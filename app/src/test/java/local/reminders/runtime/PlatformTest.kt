@@ -87,6 +87,12 @@ class PlatformTest {
         assertEquals(original, SettingsCodec.decode(SettingsCodec.encode(original)))
     }
 
+    @Test fun newLeadDefaultDoesNotRewriteExplicitStoredSettings() {
+        assertEquals(60L, SettingsCodec.decode(null).leadMinutes)
+        val previous = AppSettings(leadMinutes = 120)
+        assertEquals(120L, SettingsCodec.decode(SettingsCodec.encode(previous)).leadMinutes)
+    }
+
     @Test fun batchTemplateAndDelayRoundTripAndLegacySettingsUseDefaults() {
         val settings = AppSettings(broadcastTemplate = "Hi {FirstName} {LastName}.", broadcastDelaySeconds = 37)
         assertEquals(settings, SettingsCodec.decode(SettingsCodec.encode(settings)))

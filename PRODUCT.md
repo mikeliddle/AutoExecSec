@@ -12,7 +12,7 @@ A person scheduling appointments for others, preparing recipients and tomorrow's
 
 ## Product Purpose
 
-Auto ExecSec prepares editable People and Schedule tables, explicitly approved appointment reminders and separate private SMS Announcements through the selected phone SIM. Appointment reminders normally send two hours before appointments. Prompt the user the night before to prepare a schedule that the app cannot infer.
+Auto ExecSec prepares editable People and Schedule tables, explicitly approved appointment reminders and separate private SMS Announcements through the selected phone SIM. New settings default to reminders one hour before appointments, with configurable batch timing. Prompt the user the night before to prepare a schedule that the app cannot infer.
 
 ## Operating Context
 

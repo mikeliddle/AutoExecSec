@@ -28,17 +28,23 @@ internal object ReceiverWork {
             try {
                 runBlocking {
                     if (SystemClock.elapsedRealtime() < deadline - 500) block(runtime, deadline)
-                    else runtime.reportReceiverFailure()
+                    else runtime.reportReceiverFailure(BackgroundFailure.TIMEOUT)
                 }
-            } catch (_: Exception) {
+            } catch (error: Exception) {
                 // Never log exceptions from providers: some include recipients or message content.
-                if (!Thread.currentThread().isInterrupted) runBlocking { runtime.reportReceiverFailure() }
+                if (!Thread.currentThread().isInterrupted) runBlocking {
+                    runtime.reportReceiverFailure(when (error) {
+                        is SecurityException -> BackgroundFailure.ACCESS
+                        is android.database.sqlite.SQLiteException -> BackgroundFailure.STORAGE
+                        else -> BackgroundFailure.UNKNOWN
+                    })
+                }
             } finally {
                 if (finished.compareAndSet(false, true)) pending.finish()
             }
         }
         val timeout = timeouts.schedule({
-            runtime.noteReceiverFailure()
+            runtime.noteReceiverFailure(BackgroundFailure.TIMEOUT)
             work.cancel(true)
             if (finished.compareAndSet(false, true)) pending.finish()
         }, 7_500, TimeUnit.MILLISECONDS)
@@ -47,7 +53,7 @@ internal object ReceiverWork {
                 try { work.run() } finally { timeout.cancel(false) }
             }
         } catch (_: RejectedExecutionException) {
-            runtime.noteReceiverFailure()
+            runtime.noteReceiverFailure(BackgroundFailure.QUEUE_FULL)
             work.cancel(false)
             timeout.cancel(false)
             if (finished.compareAndSet(false, true)) pending.finish()

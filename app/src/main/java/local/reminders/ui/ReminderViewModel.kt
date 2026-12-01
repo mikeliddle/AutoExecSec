@@ -34,39 +34,55 @@ data class UiState(
     val review: List<ReviewRow> = emptyList(),
     val broadcastPreview: BroadcastPreview? = null,
     val diagnostic: String? = null,
+    val backgroundInterruption: String? = null,
     val feedback: String? = null,
     val peopleInput: List<PersonInput> = listOf(PersonInput()),
     val appointmentInput: List<AppointmentInput> = listOf(AppointmentInput()),
     val peopleProblems: List<CellProblem> = emptyList(),
     val appointmentProblems: List<CellProblem> = emptyList(),
-    val incomingPeople: List<PersonInput>? = null,
     val incomingAppointments: List<AppointmentInput>? = null,
+    val importedSchedule: List<ScheduleRow> = emptyList(),
     val announcementDraft: AnnouncementInput? = null,
     val textTemplates: List<TextTemplate> = emptyList(),
-    val scheduledTemplate: ScheduledTemplate? = null
-)
+    val scheduledTemplate: ScheduledTemplate? = null,
+    val leadTimeInput: String? = null
+) {
+    fun leadMinutes(): Long = (leadTimeInput ?: settings.leadMinutes.toString()).toLongOrNull()
+        ?.takeIf { it in 1..1440 } ?: throw IllegalArgumentException("Lead time must be 1-1440 whole minutes.")
+}
 
-class ReminderViewModel(application: Application) : AndroidViewModel(application) {
-    private val runtime = (application as ReminderApplication).runtime
+class ReminderViewModel internal constructor(application: Application, private val runtime: ReminderRuntime) : AndroidViewModel(application) {
+    constructor(application: Application) : this(application, (application as ReminderApplication).runtime)
     private val mutable = MutableStateFlow(UiState())
+    private var scheduleImportCompletion: ((Boolean) -> Unit)? = null
     val state = mutable.asStateFlow()
 
     fun refresh() = operation {
         runtime.reconcile()
     }
+    fun acknowledgeBackgroundInterruption() = operation("Past interruption dismissed. Message outcomes are unchanged.") {
+        runtime.acknowledgeBackgroundInterruption()
+    }
 
     private suspend fun snapshot() {
         val store = runtime.store
+        val imported = store.importedSchedule()
         mutable.value = mutable.value.copy(
             recipients = store.recipients(), reminders = store.reminders(),
             settings = store.settings(), coveredDates = store.coveredDates(),
             capabilities = runtime.capabilities(), diagnostic = store.diagnostic(), loading = false,
-            textTemplates = runtime.textTemplates()
+            backgroundInterruption = store.backgroundDiagnostic(),
+            textTemplates = runtime.textTemplates(), importedSchedule = imported,
+            appointmentInput = if (mutable.value.loading && mutable.value.appointmentInput.all { it.blank } && imported.isNotEmpty())
+                imported.map(AppointmentInput::from) else mutable.value.appointmentInput
         )
     }
 
-    private fun operation(success: String? = null, work: suspend () -> Unit) {
-        if (mutable.value.busy) return
+    private fun operation(success: String? = null, onComplete: ((Boolean) -> Unit)? = null, work: suspend () -> Unit) {
+        if (mutable.value.busy) {
+            onComplete?.invoke(false)
+            return
+        }
         mutable.value = mutable.value.copy(busy = true)
         viewModelScope.launch {
             var failure: String? = null
@@ -91,6 +107,7 @@ class ReminderViewModel(application: Application) : AndroidViewModel(application
                 mutable.value = mutable.value.copy(busy = false, loading = false,
                     feedback = failure ?: success ?: mutable.value.feedback)
             }
+            onComplete?.invoke(failure == null)
         }
     }
 
@@ -104,7 +121,10 @@ class ReminderViewModel(application: Application) : AndroidViewModel(application
     fun rememberAnnouncement(draft: AnnouncementInput) {
         if (draft != mutable.value.announcementDraft) mutable.value = mutable.value.copy(announcementDraft = draft)
     }
-    fun clearReview() { mutable.value = mutable.value.copy(review = emptyList(), scheduledTemplate = null) }
+    fun clearReview() { mutable.value = mutable.value.copy(review = emptyList(), scheduledTemplate = null, leadTimeInput = null) }
+    fun setLeadTime(value: String) {
+        mutable.value = mutable.value.copy(leadTimeInput = value)
+    }
     fun selectScheduledTemplate(template: ScheduledTemplate?) {
         mutable.value = mutable.value.copy(scheduledTemplate = template)
     }
@@ -147,34 +167,39 @@ class ReminderViewModel(application: Application) : AndroidViewModel(application
         mutable.value = mutable.value.copy(appointmentInput = mutable.value.appointmentInput.filterNot { it.key == key }
             .ifEmpty { listOf(AppointmentInput()) }, appointmentProblems = mutable.value.appointmentProblems.filterNot { it.key == key })
     }
-    fun loadPeopleTable(text: String): Boolean =
-        try {
-            val rows = TableInputs.importPeople(text, mutable.value.settings.country, mutable.value.recipients)
-            mutable.value = if (mutable.value.peopleInput.any { !it.blank }) mutable.value.copy(incomingPeople = rows)
-                else mutable.value.copy(peopleInput = rows, peopleProblems = emptyList())
-            true
-        } catch (error: IllegalArgumentException) {
-            mutable.value = mutable.value.copy(feedback = error.message ?: "Import failed. Your rows are unchanged.")
-            false
+    fun loadPeopleTable(text: String, onImported: (Boolean) -> Unit = {}) =
+        operation(onComplete = onImported) {
+            val people = runtime.importRecipients(text)
+            mutable.value = mutable.value.copy(
+                feedback = "${people.size} people imported and saved. Unsaved table edits kept. Changed people need fresh approval.")
         }
-    fun loadAppointmentTable(text: String): Boolean =
+    fun loadAppointmentTable(text: String, onImported: (Boolean) -> Unit = {}) {
+        if (mutable.value.busy) { onImported(false); return }
         try {
             val rows = TableInputs.importAppointments(text, ZoneId.systemDefault())
-            mutable.value = if (mutable.value.appointmentInput.any { !it.blank }) mutable.value.copy(incomingAppointments = rows)
-                else mutable.value.copy(appointmentInput = rows, appointmentProblems = emptyList())
-            true
+            val current = mutable.value.appointmentInput.filterNot { it.blank }.mapIndexed { i, row -> row.source(i).copy(line = 0) }
+            val saved = mutable.value.importedSchedule.map { it.copy(line = 0) }
+            if (current.isNotEmpty() && current != saved) {
+                scheduleImportCompletion = onImported
+                mutable.value = mutable.value.copy(incomingAppointments = rows)
+            } else saveAppointmentImport(rows, onImported)
         } catch (error: IllegalArgumentException) {
             mutable.value = mutable.value.copy(feedback = error.message ?: "Import failed. Your rows are unchanged.")
-            false
+            onImported(false)
         }
-    fun resolveTableImport(people: Boolean, replace: Boolean) {
-        val s = mutable.value
-        mutable.value = if (people) s.copy(
-            peopleInput = if (replace) s.incomingPeople ?: s.peopleInput else s.peopleInput,
-            incomingPeople = null, peopleProblems = if (replace) emptyList() else s.peopleProblems)
-        else s.copy(appointmentInput = if (replace) s.incomingAppointments ?: s.appointmentInput else s.appointmentInput,
-            incomingAppointments = null, appointmentProblems = if (replace) emptyList() else s.appointmentProblems)
     }
+    fun resolveScheduleImport(replace: Boolean) {
+        val rows = mutable.value.incomingAppointments ?: return
+        val complete = scheduleImportCompletion
+        scheduleImportCompletion = null
+        mutable.value = mutable.value.copy(incomingAppointments = null)
+        if (replace) saveAppointmentImport(rows) { complete?.invoke(it) } else complete?.invoke(false)
+    }
+    private fun saveAppointmentImport(rows: List<AppointmentInput>, onImported: (Boolean) -> Unit) =
+        operation("${rows.size} appointments imported and saved for review. No reminders approved.", onImported) {
+            runtime.saveImportedSchedule(rows.mapIndexed { i, row -> row.source(i + 2) })
+            mutable.value = mutable.value.copy(appointmentInput = rows, appointmentProblems = emptyList(), review = emptyList())
+        }
     fun validatePeopleTable(): Boolean {
         val result = TableInputs.people(mutable.value.peopleInput, mutable.value.settings.country, mutable.value.recipients)
         mutable.value = mutable.value.copy(peopleProblems = result.problems)
@@ -258,12 +283,12 @@ class ReminderViewModel(application: Application) : AndroidViewModel(application
         val template = state.scheduledTemplate
         if (template == null) {
             Scheduling.draft(row.source, people, state.settings.templateFor(people.size),
-                state.settings.leadMinutes, Instant.now())
+                state.leadMinutes(), Instant.now())
         } else {
             require(state.textTemplates.any { it.id == template.definition.id && it.body == template.definition.body }) {
                 "The saved template changed. Load it again to review the messages."
             }
-            Scheduling.draft(row.source, people, state.settings.leadMinutes, Instant.now()) { template.render(people, it) }
+            Scheduling.draft(row.source, people, state.leadMinutes(), Instant.now()) { template.render(people, it) }
         }
     }.also { rows ->
         val members = rows.flatMap { row -> row.recipients.map { it.id to row.appointmentAt } }
@@ -277,7 +302,7 @@ class ReminderViewModel(application: Application) : AndroidViewModel(application
         require(current.settings.subscriptionId == subscriptionId && current.scheduledTemplate == template && drafts(current) == drafts) {
             "The reminder preview changed. Check the messages and approve again."
         }
-        runtime.approve(drafts, subscriptionId, template)
+        runtime.approve(drafts, subscriptionId, template, current.leadMinutes())
         clearReview()
         mutable.value = mutable.value.copy(appointmentInput = listOf(AppointmentInput()), appointmentProblems = emptyList())
         withContext(Dispatchers.Main) { onApproved() }
@@ -315,7 +340,8 @@ class ReminderViewModel(application: Application) : AndroidViewModel(application
             require(record.broadcastId == null) { "Announcements cannot be edited or resent from history." }
             require(runtime.cancel(record.id)) { "Dispatch has already started. This reminder cannot be edited or recalled." }
             val appointment = Instant.ofEpochMilli(record.appointmentAt).atZone(ZoneId.of(record.zone))
-            mutable.value = mutable.value.copy(scheduledTemplate = null, review = listOf(ReviewRow(
+            mutable.value = mutable.value.copy(scheduledTemplate = null,
+                leadTimeInput = ((record.appointmentAt - record.sendAt) / 60_000).toString(), review = listOf(ReviewRow(
                 ScheduleRow(2, record.recipients.first().name, appointment.toLocalDate().toString(),
                     appointment.format(DateTimeFormatter.ofPattern("HH:mm")), record.zone, true,
                     record.recipients.drop(1).map { it.name }),
@@ -344,14 +370,18 @@ class ReminderViewModel(application: Application) : AndroidViewModel(application
     fun deleteAll() = operation("Local data deleted. Already submitted SMS cannot be recalled; duplicate-protection fingerprints remain.") {
         runtime.deleteAll()
         clearReview()
+        mutable.value = mutable.value.copy(appointmentInput = listOf(AppointmentInput()),
+            incomingAppointments = null, appointmentProblems = emptyList())
+        scheduleImportCompletion = null
     }
 
-    fun readFile(uri: Uri, done: (String) -> Unit) = operation {
-        val text = withContext(Dispatchers.IO) {
+    fun readFile(uri: Uri, done: (String) -> Unit) {
+        var text: String? = null
+        operation(onComplete = { succeeded -> if (succeeded) done(requireNotNull(text)) }) {
             val resolver = getApplication<Application>().contentResolver
             val input = resolver.openInputStream(uri)
                 ?: throw IllegalArgumentException("The selected file could not be opened.")
-            input.use {
+            text = input.use {
                 val output = ByteArrayOutputStream()
                 val chunk = ByteArray(4096)
                 while (true) {
@@ -365,6 +395,5 @@ class ReminderViewModel(application: Application) : AndroidViewModel(application
                     .decode(ByteBuffer.wrap(output.toByteArray())).toString()
             }
         }
-        withContext(Dispatchers.Main) { done(text) }
     }
 }

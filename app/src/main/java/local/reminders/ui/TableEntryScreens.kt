@@ -2,8 +2,6 @@
 
 package local.reminders.ui
 
-import android.app.DatePickerDialog
-import android.app.TimePickerDialog
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
@@ -14,14 +12,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import local.reminders.domain.*
-import java.time.LocalDate
-import java.time.LocalTime
 
 @Composable
 internal fun Details(label: String, content: @Composable ColumnScope.() -> Unit) {
@@ -37,12 +32,12 @@ internal fun Details(label: String, content: @Composable ColumnScope.() -> Unit)
 
 @Composable
 private fun TableHeading(title: String, enabled: Boolean, read: (android.net.Uri, (String) -> Unit) -> Unit,
-    load: (String) -> Boolean) {
+    load: (String, (Boolean) -> Unit) -> Unit) {
     var menu by remember { mutableStateOf(false) }
     var text by remember { mutableStateOf("") }
     val focus = LocalFocusManager.current
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) read(uri) { load(it) }
+        if (uri != null) read(uri) { csv -> load(csv) { saved -> if (saved) { menu = false; text = "" } } }
     }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
@@ -61,8 +56,8 @@ private fun TableHeading(title: String, enabled: Boolean, read: (android.net.Uri
         OutlinedTextField(text, { text = it }, label = { Text("$title CSV") }, enabled = enabled,
             minLines = 5, maxLines = 10, modifier = Modifier.fillMaxWidth())
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Button(onClick = { if (load(text)) { menu = false; text = "" } },
-                enabled = enabled && text.isNotBlank()) { Text("Load rows") }
+            Button(onClick = { load(text) { saved -> if (saved) { menu = false; text = "" } } },
+                enabled = enabled && text.isNotBlank()) { Text("Import and save") }
             TextButton(onClick = { menu = false }) { Text("Cancel import") }
         }
     }
@@ -127,10 +122,8 @@ internal fun PeopleScreen(model: ReminderViewModel, state: UiState, openSchedule
     if (state.recipients.isNotEmpty()) {
         TextButton(onClick = openSchedule, enabled = !state.busy) { Text("Continue to schedule") }
     }
-    if (state.incomingPeople != null) Confirm("Replace unsaved rows?", "The imported rows will replace your unsaved People table. Saved people are unchanged until you save.",
-        "Replace rows", { model.resolveTableImport(true, false) }, { model.resolveTableImport(true, true) })
     Details("CSV formats & identity") {
-        Text("FirstName,LastName,phone\nAlex,Example,2025550101\n\nLegacy id,name,phone also works. Import loads editable rows, not saved people. Exact name + number reuses a saved identity. To change a saved number, use Edit below. Up to ${Limits.MAX_PEOPLE_BATCH} rows.")
+        Text("FirstName,LastName,phone\nAlex,Example,2025550101\n\nLegacy id,name,phone also works. Valid imports save immediately; unsaved table edits are kept. Exact name + number reuses a saved identity. To change a saved number, use Edit below. Up to ${Limits.MAX_PEOPLE_BATCH} rows.")
     }
     Section("Saved people", "${state.recipients.size} saved")
     state.recipients.forEach { person ->
@@ -149,38 +142,20 @@ internal fun PeopleScreen(model: ReminderViewModel, state: UiState, openSchedule
 
 @Composable
 internal fun ScheduleTable(model: ReminderViewModel, state: UiState) {
-    val context = LocalContext.current
     var selecting by remember { mutableStateOf<Pair<String, Int>?>(null) }
     var search by remember { mutableStateOf("") }
     TableHeading("Schedule", !state.busy, model::readFile, model::loadAppointmentTable)
-    Text("Add appointments, then review each message. Nothing sends yet.",
+    Text("Imports save for review automatically. Review and approve each message before anything sends.",
         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    ScheduleLeadTime(state, model::setLeadTime)
     state.appointmentInput.forEachIndexed { index, row -> key(row.key) {
         fun error(field: String) = state.appointmentProblems.firstOrNull { it.key == row.key && it.field == field }?.detail
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             RowHeading(index + 1, "Appointment", !state.busy) { model.removeAppointment(row.key) }
-            FlowRow(maxItemsInEachRow = if (LocalDensity.current.fontScale > 1.3f) 1 else 2,
-                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Cell(row.date, "Date · ${index + 1}", !state.busy, { model.updateAppointmentInput(row.copy(date = it)) },
-                    Modifier.weight(1f), error("date"), trailing = {
-                        IconButton(enabled = !state.busy, onClick = {
-                            val date = row.date.takeIf { it.matches(Regex("\\d{4}-\\d{2}-\\d{2}")) }
-                                ?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: LocalDate.now()
-                            DatePickerDialog(context, { _, y, m, d ->
-                                model.updateAppointmentInput(row.copy(date = LocalDate.of(y, m + 1, d).toString()))
-                            }, date.year, date.monthValue - 1, date.dayOfMonth).show()
-                        }) { Icon(Icons.Default.DateRange, "Choose date for appointment ${index + 1}") }
-                    })
-                Cell(row.time, "Time · ${index + 1}", !state.busy, { model.updateAppointmentInput(row.copy(time = it)) },
-                    Modifier.weight(1f), error("time"), trailing = {
-                        IconButton(enabled = !state.busy, onClick = {
-                            val time = runCatching { Importer.appointment(row.source(index + 1)).toLocalTime() }.getOrNull() ?: LocalTime.of(14, 0)
-                            TimePickerDialog(context, { _, h, m ->
-                                model.updateAppointmentInput(row.copy(time = "%02d:%02d".format(h, m)))
-                            }, time.hour, time.minute, false).show()
-                        }) { Icon(Icons.Default.Schedule, "Choose time for appointment ${index + 1}") }
-                    })
-            }
+            AppointmentDateTimeInputs(row.date, row.time, !state.busy,
+                { model.updateAppointmentInput(row.copy(date = it)) },
+                { model.updateAppointmentInput(row.copy(time = it)) },
+                "Date · ${index + 1}", "Time · ${index + 1}", error("date"), error("time"))
             row.names.forEachIndexed { member, name ->
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Cell(name, "Name ${member + 1} · appointment ${index + 1}", !state.busy,
@@ -211,11 +186,8 @@ internal fun ScheduleTable(model: ReminderViewModel, state: UiState) {
         OutlinedButton(onClick = model::addAppointment, enabled = !state.busy && state.appointmentInput.size < Limits.MAX_BATCH) { Text("Add appointment") }
         Button(onClick = model::reviewTable, enabled = !state.busy) { Text("Review messages") }
     }
-    if (state.incomingAppointments != null) Confirm("Replace unsaved rows?", "Imported appointments will replace your unsaved Schedule table. No reminders are approved.",
-        "Replace rows", { model.resolveTableImport(false, false) }, { model.resolveTableImport(false, true) })
-    Details("CSV formats & matching") {
-        Text("Date,Time,Name,Name2\n2027-01-12,14:00,Alex Example,Sam Example\n\nName2 through Name20 are optional. Exact saved names only; ambiguous names are resolved in review. Legacy recipient,date,time,zone is supported. Import captures the phone zone once; later zone changes do not reinterpret these rows. Groups use one shared MMS, not separate texts.")
-    }
+    if (state.incomingAppointments != null) Confirm("Replace unsaved rows?", "Importing will save these appointments and replace your unsaved Schedule table. Keep unchanged to retain your edits. No reminders will be approved.",
+        "Import and replace", { model.resolveScheduleImport(false) }, { model.resolveScheduleImport(true) })
     selecting?.let { (key, member) ->
         AlertDialog(onDismissRequest = { selecting = null }, title = { Text("Choose person") },
             text = {

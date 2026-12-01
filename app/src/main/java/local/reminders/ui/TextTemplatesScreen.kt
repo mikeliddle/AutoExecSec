@@ -16,6 +16,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import local.reminders.domain.TextTemplate
 import local.reminders.domain.TextTemplates
+import local.reminders.domain.AppointmentVariables
 import java.util.UUID
 
 @Composable
@@ -147,6 +148,17 @@ internal fun TextTemplatesScreen(
         OutlinedTextField(draft.body, { editor = draft.copy(body = it); status = null },
             label = { Text("Template text") }, supportingText = { Text("Use {name} for a fill-in field. Reuse the exact same spelling to repeat it.") },
             minLines = 5, maxLines = 12, enabled = !busy, modifier = Modifier.fillMaxWidth())
+        Text("Insert a common variable", style = MaterialTheme.typography.titleSmall)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AppointmentVariables.recommended.forEach { variable ->
+                SuggestionChip(onClick = {
+                    editor = draft.copy(body = draft.body + "{$variable}")
+                    status = null
+                }, enabled = !busy, label = { Text("{$variable}") })
+            }
+        }
+        Text("In appointment reminders, these fields fill from the selected people and appointment. Missing or custom values ask for input. Fill-and-copy always uses your manual entries.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         val validation = try { TextTemplates.validate(draft); null }
         catch (error: IllegalArgumentException) { error.message }
         if (validation != null) Text(validation, color = MaterialTheme.colorScheme.error)

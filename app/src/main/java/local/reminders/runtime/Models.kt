@@ -8,7 +8,7 @@ import java.time.LocalTime
 data class AppSettings(
     val country: String = "US",
     val template: String = Limits.DEFAULT_TEMPLATE,
-    val leadMinutes: Long = 120,
+    val leadMinutes: Long = 60,
     val subscriptionId: Int = -1,
     val promptEnabled: Boolean = true,
     val promptWeekdays: Set<DayOfWeek> = DayOfWeek.entries.take(5).toSet(),
@@ -44,11 +44,23 @@ data class Capabilities(
     val blockers: List<String>,
     val subscriptions: List<SimChoice>,
     val ready: Boolean = blockers.isEmpty(),
-    val mms: Map<Int, MmsCapability> = emptyMap()
+    val mms: Map<Int, MmsCapability> = emptyMap(),
+    val backgroundRestricted: Boolean = false
 ) {
     fun selectionForNewApprovals(current: Int, automatic: Boolean = false): Int =
         subscriptions.singleOrNull { it.id == current && (!automatic || subscriptions.size == 1) }?.id
             ?: subscriptions.singleOrNull()?.id ?: -1
+}
+
+internal enum class BackgroundFailure(val explanation: String) {
+    TIMEOUT("Android's background task time limit was reached."),
+    QUEUE_FULL("Too many background callbacks were waiting to be processed."),
+    ACCESS("Android denied access needed by a background task."),
+    STORAGE("A background task could not access local reminder storage."),
+    UNKNOWN("A background task failed; Android did not provide a safely displayable cause.");
+
+    val guidance: String get() = "$explanation This is a recorded interruption, not proof of a current battery restriction. " +
+        "Recheck scheduling, then review message outcomes. Unknown or partially submitted messages are never retried automatically."
 }
 
 data class MmsCapability(val maxRecipients: Int = 0, val maxBytes: Int = 0, val blocker: String? = null) {

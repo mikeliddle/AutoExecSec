@@ -9,13 +9,15 @@ import java.time.*
 import java.util.UUID
 import java.util.concurrent.locks.ReentrantLock
 
-class ReminderRuntime(context: Context) {
+class ReminderRuntime private constructor(context: Context, databaseProvider: (Context) -> RuntimeDatabase) {
+    constructor(context: Context) : this(context, { RuntimeDatabase.encrypted(it) })
+    internal constructor(context: Context, database: RuntimeDatabase) : this(context, { database })
     private val context = context.applicationContext
     private val platform = Platform(this.context).also { it.channels() }
     private val owner = UUID.randomUUID().toString()
     private val lock = ReentrantLock()
-    @Volatile private var receiverFailed = false
-    private val database by lazy { RuntimeDatabase.encrypted(this.context) }
+    private val receiverFailure = java.util.concurrent.atomic.AtomicReference<BackgroundFailure?>()
+    private val database by lazy { databaseProvider(this.context) }
     private val dao get() = database.dao()
     private val transactions get() = Transactions(database)
     val store = ReminderStore { database }
@@ -53,14 +55,24 @@ class ReminderRuntime(context: Context) {
         scheduleOrReport()
     }
 
+    suspend fun acknowledgeBackgroundInterruption() = locked {
+        housekeeping()
+        scheduleOrReport()
+        require(dao.value("diagnostic") == null) { "Resolve the current scheduling blockers in Setup before dismissing the past interruption." }
+        transactions.acknowledgeBackgroundInterruption()
+    }
+
     suspend fun approve(drafts: List<ReminderDraft>, subscriptionId: Int) = approve(drafts, subscriptionId, null)
 
-    internal suspend fun approve(drafts: List<ReminderDraft>, subscriptionId: Int, template: ScheduledTemplate?) = locked {
+    internal suspend fun approve(drafts: List<ReminderDraft>, subscriptionId: Int, template: ScheduledTemplate?,
+        leadMinutes: Long? = null) = locked {
         housekeeping()
         val caps = capabilities()
         require(caps.ready) { caps.blockers.joinToString("\n") }
         require(caps.subscriptions.any { it.id == subscriptionId }) { "Choose an active SIM explicitly." }
         val settings = SettingsCodec.decode(dao.value("settings"))
+        val lead = leadMinutes ?: settings.leadMinutes
+        require(lead in 1..1440) { "Lead time must be 1-1440 minutes." }
         require(subscriptionId == settings.subscriptionId) { "SIM selection changed. Refresh and choose an active SIM before approving." }
         val now = System.currentTimeMillis()
         require(drafts.size in 1..Limits.MAX_BATCH) { "Approve 1-40 reminders at a time." }
@@ -87,7 +99,7 @@ class ReminderRuntime(context: Context) {
             val appointment = Instant.ofEpochMilli(draft.appointmentAt).atZone(ZoneId.of(draft.zone))
             val send = Instant.ofEpochMilli(draft.sendAt).atZone(appointment.zone)
             require(draft.sendAt > now && draft.sendAt < draft.appointmentAt &&
-                draft.sendAt == draft.appointmentAt - settings.leadMinutes * 60_000 &&
+                draft.sendAt == draft.appointmentAt - lead * 60_000 &&
                 send.toLocalDate() == appointment.toLocalDate()) { "The sending time needs a fresh valid preview." }
             val message = if (template == null) Templates.render(settings.templateFor(people.size), people, appointment)
                 else template.render(people, appointment)
@@ -190,11 +202,17 @@ class ReminderRuntime(context: Context) {
 
     suspend fun importRecipients(text: String) = locked {
         val settings = SettingsCodec.decode(dao.value("settings"))
-        database.runInTransaction {
-            val people = Importer.recipients(text, settings.country, dao.recipients().map { it.model() })
-            transactions.saveRecipients(people, System.currentTimeMillis())
+        val people = transactions.importPeople(text, settings.country, System.currentTimeMillis())
+        try {
+            scheduleOrReport()
+        } catch (_: IllegalStateException) {
+            throw IllegalStateException("${people.size} people were saved, but alarm scheduling failed. Open Setup and recheck scheduling.")
         }
-        scheduleOrReport()
+        people
+    }
+
+    suspend fun saveImportedSchedule(rows: List<ScheduleRow>) = locked {
+        transactions.saveImportedSchedule(rows)
     }
 
     suspend fun savePeople(people: List<Recipient>) = locked {
@@ -275,9 +293,8 @@ class ReminderRuntime(context: Context) {
         else if (settings.subscriptionAutomatic && caps.subscriptions.size != 1)
             dao.putValue(StoredValue("settings", SettingsCodec.encode(settings.copy(
                 subscriptionId = -1, subscriptionAutomatic = false))))
-        if (receiverFailed) {
-            dao.putValue(StoredValue("background_diagnostic", "Background processing was interrupted. Review pending and unknown SMS outcomes; no automatic retry is performed."))
-            receiverFailed = false
+        receiverFailure.getAndSet(null)?.let { failure ->
+            dao.putValue(StoredValue("background_diagnostic", failure.guidance))
         }
         transactions.reconcile(System.currentTimeMillis(), owner,
             SettingsCodec.decode(dao.value("settings")).retentionDays)
@@ -295,8 +312,10 @@ class ReminderRuntime(context: Context) {
     private fun scheduleOrReport() {
         try {
             schedule()
-        } catch (_: Exception) {
-            dao.putValue(StoredValue("diagnostic", "Alarm scheduling failed. Open the app and review permissions; pending approval was not reported as scheduled."))
+        } catch (error: Exception) {
+            val cause = if (error is SecurityException) "Android denied alarm access." else
+                "Android could not register an alarm; the exact system cause is unavailable."
+            dao.putValue(StoredValue("diagnostic", "$cause Recheck scheduling and open Setup to review exact-alarm access, notification channels and the SIM. Approval may be saved but scheduling is not confirmed."))
             platform.notifyStatus("Scheduling needs attention. Open the app to review status.")
             throw IllegalStateException("Alarm scheduling failed. Approval is persisted; review the app before relying on it.")
         }
@@ -337,7 +356,7 @@ class ReminderRuntime(context: Context) {
             platform.timeout(maxOf(now + 1_000, it))
         }
         if (!caps.ready && rows.any { it.state == "PENDING" }) {
-            dao.putValue(StoredValue("diagnostic", "Pending reminders are blocked by device capabilities. Open the app to review permissions and SIM availability."))
+            dao.putValue(StoredValue("diagnostic", "Pending reminders cannot send:\n${caps.blockers.joinToString("\n")}\nOpen Setup to resolve these checks, then recheck scheduling."))
             platform.notifyStatus("Pending reminders are blocked. Open the app to review permissions and SIM availability.")
         } else {
             dao.deleteValue("diagnostic")
@@ -493,11 +512,11 @@ class ReminderRuntime(context: Context) {
         scheduleOrReport()
     }
 
-    internal suspend fun reportReceiverFailure() {
+    internal suspend fun reportReceiverFailure(failure: BackgroundFailure = BackgroundFailure.UNKNOWN) {
         if (!platform.unlocked()) return
         try {
             locked {
-                dao.putValue(StoredValue("background_diagnostic", "Background processing was interrupted. Open the app to review pending and unknown SMS outcomes."))
+                dao.putValue(StoredValue("background_diagnostic", failure.guidance))
                 platform.notifyStatus("Background processing needs attention. Open the app to review status.")
                 armBudgetContinuation()
             }
@@ -506,8 +525,8 @@ class ReminderRuntime(context: Context) {
         }
     }
 
-    internal fun noteReceiverFailure() {
-        receiverFailed = true
+    internal fun noteReceiverFailure(failure: BackgroundFailure) {
+        receiverFailure.set(failure)
         platform.notifyStatus("Background processing was interrupted. Open the app to review SMS status.")
     }
 

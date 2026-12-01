@@ -7,6 +7,7 @@ import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.runBlocking
 import local.reminders.domain.ReminderState
 import local.reminders.domain.Recipient
+import local.reminders.domain.ScheduleRow
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -51,6 +52,63 @@ class TransactionsTest {
             appointmentAt = 0, sendAt = now, broadcastId = batch,
             broadcastExpiresAt = now + local.reminders.domain.Broadcasts.WINDOW_MILLIS,
             broadcastDelaySeconds = 5)
+    }
+
+    @Test fun importedScheduleIsAtomicUnapprovedAndCannotRewriteFrozenReminders() {
+        tx.approve(listOf(group()), now)
+        val before = db.dao().reminders()
+        val coverage = db.dao().coverage()
+        val schedule = listOf(ScheduleRow(2, "Alex Example", "2030-05-03", "14:00",
+            "America/New_York", true, listOf("Sam Example")))
+        tx.saveImportedSchedule(schedule)
+        assertEquals(schedule, ScheduleDraftCodec.decode(db.dao().value(ScheduleDraftCodec.KEY)))
+        assertEquals(before, db.dao().reminders())
+        assertEquals(coverage, db.dao().coverage())
+        assertThrows(java.time.format.DateTimeParseException::class.java) {
+            tx.saveImportedSchedule(schedule + schedule.single().copy(date = "bad"))
+        }
+        assertEquals(schedule, ScheduleDraftCodec.decode(db.dao().value(ScheduleDraftCodec.KEY)))
+        assertEquals(before, db.dao().reminders())
+        tx.approve(listOf(row("another")), now)
+        assertNull(db.dao().value(ScheduleDraftCodec.KEY))
+        tx.saveImportedSchedule(schedule)
+        tx.deleteAll()
+        assertNull(db.dao().value(ScheduleDraftCodec.KEY))
+    }
+
+    @Test fun peopleImportValidatesWholeFileBeforeSavingAndCancelsChangesWithoutRewritingPayloads() {
+        tx.saveRecipients(listOf(Recipient("person", "Private name", "+12025550123")), now)
+        tx.approve(listOf(row()), now)
+        val frozen = db.dao().reminder("digest")!!
+        assertThrows(IllegalArgumentException::class.java) {
+            tx.importPeople("id,name,phone\nnew,New Example,2025550101\nperson,Private name,invalid", "US", now)
+        }
+        assertEquals(listOf("person"), db.dao().recipients().map { it.id })
+        assertEquals(frozen, db.dao().reminder("digest"))
+        tx.importPeople("id,name,phone\nnew,New Example,2025550101\nperson,Private name,2025550102", "US", now + 1)
+        val cancelled = db.dao().reminder("digest")!!
+        assertEquals("CANCELLED", cancelled.state)
+        assertEquals(frozen, cancelled.copy(state = frozen.state, detail = frozen.detail, updatedAt = frozen.updatedAt))
+        assertEquals("+12025550102", db.dao().recipient("person")!!.phone)
+        assertEquals(1, db.dao().reminders().size)
+        assertTrue(db.dao().coverage().isEmpty())
+    }
+
+    @Test fun dismissingInterruptionRequiresOutcomeReviewAndPreservesCurrentBlockersAndFrozenMessages() {
+        val dao = db.dao()
+        approveAndClaim()
+        dao.putValue(StoredValue("background_diagnostic", BackgroundFailure.TIMEOUT.guidance))
+        dao.putValue(StoredValue("diagnostic", "Exact-alarm access is missing."))
+        assertThrows(IllegalArgumentException::class.java) { tx.acknowledgeBackgroundInterruption() }
+        tx.reconcile(now + 1, "new-process", 30)
+        assertThrows(IllegalArgumentException::class.java) { tx.acknowledgeBackgroundInterruption() }
+        assertNotNull(dao.value("background_diagnostic"))
+        tx.acknowledgeUncertain("digest")
+        val before = dao.reminder("digest")
+        tx.acknowledgeBackgroundInterruption()
+        assertNull(dao.value("background_diagnostic"))
+        assertEquals("Exact-alarm access is missing.", dao.value("diagnostic"))
+        assertEquals(before, dao.reminder("digest"))
     }
 
     @Test fun hundredRecipientBroadcastIsIndependentOfAppointmentCapAndCoverage() {

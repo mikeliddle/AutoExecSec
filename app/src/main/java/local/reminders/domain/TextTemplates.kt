@@ -1,18 +1,43 @@
 package local.reminders.domain
 
 import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 data class TextTemplate(val id: String, val name: String, val body: String)
 
+object AppointmentVariables {
+    val recommended = listOf("firstname", "lastname", "date", "time", "dayPeriod", "name")
+    fun supported(name: String): Boolean = recommended.any { it.equals(name, ignoreCase = true) }
+
+    fun value(name: String, people: List<Recipient>, appointment: ZonedDateTime?): String? =
+        when (name.lowercase(Locale.ROOT)) {
+            "firstname" -> people.takeIf { it.isNotEmpty() }?.joinToString(", ") {
+                it.firstName?.takeIf(String::isNotBlank) ?: it.name.trim().split(Regex("\\s+")).first()
+            }?.takeIf(String::isNotBlank)
+            "lastname" -> people.takeIf { it.isNotEmpty() && it.all { p -> !p.lastName.isNullOrBlank() } }
+                ?.map { requireNotNull(it.lastName) }?.distinct()?.singleOrNull()
+            "name" -> people.takeIf { it.isNotEmpty() }?.joinToString(", ") { it.name }
+            "date" -> appointment?.toLocalDate()?.toString()
+            "time" -> appointment?.format(DateTimeFormatter.ofPattern("h:mm a", Locale.US))
+            "dayperiod" -> appointment?.let { if (it.hour >= 18) "tonight" else "today" }
+            else -> null
+        }
+}
+
 data class ScheduledTemplate(val definition: TextTemplate, val values: Map<String, String> = emptyMap()) {
-    val fields: List<String> get() = TextTemplates.variables(definition.body).filterNot(Templates.recipientAndTimeFields::contains)
+    val fields: List<String> get() = TextTemplates.variables(definition.body).filterNot(AppointmentVariables::supported)
+
+    fun manualFields(people: List<Recipient>, appointment: ZonedDateTime?): List<String> =
+        TextTemplates.variables(definition.body).filter { AppointmentVariables.value(it, people, appointment).isNullOrBlank() }
 
     fun render(people: List<Recipient>, appointment: ZonedDateTime): String {
         val names = TextTemplates.variables(definition.body)
-        require(fields.all { !values[it].isNullOrBlank() }) { "Fill in every template field before approving." }
+        require(manualFields(people, appointment).all { !values[it].isNullOrBlank() }) {
+            "Fill in every unresolved template field before approving."
+        }
         return TextTemplates.render(definition.body, names.associateWith { name ->
-            if (name in Templates.recipientAndTimeFields) Templates.render("{$name}", people, appointment)
-            else values.getValue(name)
+            AppointmentVariables.value(name, people, appointment) ?: values.getValue(name)
         }).also { require(it.isNotBlank()) { "The rendered reminder is blank." } }
     }
 }
