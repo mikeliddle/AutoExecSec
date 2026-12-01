@@ -68,6 +68,18 @@ class DomainTest {
         rejects { Importer.recipients("id,name,phone\nalex,Alex,2025550101\nalex,Again,2025550102", "US") }
     }
 
+    @Test fun peopleImportAllows500RowsWhileScheduleRemainsLimitedTo40() {
+        fun people(count: Int) = "FirstName,LastName,phone\n" +
+            (1..count).joinToString("\n") { "Person$it,Example,2025550101" }
+        fun schedule(count: Int) = "Date,Time,Name\n" +
+            (1..count).joinToString("\n") { "2027-01-12,14:00,Person$it Example" }
+
+        assertEquals(500, Importer.recipients(people(500), "US").size)
+        rejects { Importer.recipients(people(501), "US") }
+        assertEquals(40, Importer.schedule(schedule(40), ZoneId.of("UTC")).rows.size)
+        rejects { Importer.schedule(schedule(41), ZoneId.of("UTC")) }
+    }
+
     @Test fun simplePeoplePreserveFirstNameAndStableIdentity() {
         val csv = "\uFEFFFirstName,LastName,phone,private\r\nMary Ann,Example,(202) 555-0101,discard\r\nMary Ann,Example,+12025550101,discard"
         val imported = Importer.recipients(csv, "US").single()

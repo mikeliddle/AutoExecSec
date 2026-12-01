@@ -199,7 +199,7 @@ class ReminderRuntime(context: Context) {
 
     suspend fun savePeople(people: List<Recipient>) = locked {
         val settings = SettingsCodec.decode(dao.value("settings"))
-        require(people.size in 1..Limits.MAX_BATCH) { "Save 1-40 people at a time." }
+        require(people.size in 1..Limits.MAX_PEOPLE_BATCH) { "Save 1-${Limits.MAX_PEOPLE_BATCH} people at a time." }
         val valid = people.map {
             Importer.recipient(it.id, it.name, it.phone, settings.country, it.firstName, it.lastName)
         }

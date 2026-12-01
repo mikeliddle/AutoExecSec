@@ -36,6 +36,14 @@ class TableInputsTest {
         assertTrue(conflict.problems.any { it.key.isEmpty() })
     }
 
+    @Test fun peopleTableAccepts500RowsAndRejects501() {
+        val rows = (1..501).map { PersonInput(firstName = "Person$it", lastName = "Example", phone = "2025550101") }
+        val accepted = TableInputs.people(rows.take(500), "US", emptyList())
+        assertTrue(accepted.problems.isEmpty())
+        assertEquals(500, accepted.values.size)
+        assertTrue(TableInputs.people(rows, "US", emptyList()).problems.any { it.detail.contains("500") })
+    }
+
     @Test fun groupImportRetainsMembersAndCapturedZoneThroughTableEditing() {
         val rows = TableInputs.importAppointments("Date,Time,Name,Name2\n2027-01-12,14:00,Alex Example,Sam Example",
             ZoneId.of("America/New_York"))

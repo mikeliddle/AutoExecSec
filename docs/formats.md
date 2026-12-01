@@ -2,7 +2,7 @@
 
 ## CSV imports
 
-UTF-8 CSV, optionally with a BOM; commas, CRLF/LF and quoted fields with doubled quotes are supported. Multiline fields, duplicate headers, mismatched column counts, more than 40 data rows and files over 128 KiB are rejected. Extra columns are discarded. Every row must validate; no partial schedule approval.
+UTF-8 CSV, optionally with a BOM; commas, CRLF/LF and quoted fields with doubled quotes are supported. Multiline fields, duplicate headers, mismatched column counts and files over 128 KiB are rejected. People imports accept up to 500 data rows; schedule imports accept up to 40. Extra columns are discarded. Every row must validate; no partial schedule approval.
 
 People CSV (recommended):
 

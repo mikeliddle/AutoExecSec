@@ -69,8 +69,8 @@ object TableInputs {
         if (values.map { it.id }.distinct().size != values.size)
             problems += CellProblem("", "", "The same person has conflicting rows. Keep one version.")
         if (values.isEmpty() && problems.isEmpty()) problems += CellProblem("", "", "Add at least one person.")
-        if (rows.count { !it.blank } > Limits.MAX_BATCH)
-            problems += CellProblem("", "", "Save at most ${Limits.MAX_BATCH} rows at a time.")
+        if (rows.count { !it.blank } > Limits.MAX_PEOPLE_BATCH)
+            problems += CellProblem("", "", "Save at most ${Limits.MAX_PEOPLE_BATCH} rows at a time.")
         return TableResult(values, problems)
     }
 

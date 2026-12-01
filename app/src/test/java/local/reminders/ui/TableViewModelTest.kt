@@ -19,7 +19,7 @@ class TableViewModelTest {
 
     @Test fun editingSavedPeopleRespectsRowLimitWithoutDroppingDrafts() {
         val model = model()
-        repeat(Limits.MAX_BATCH) { index ->
+        repeat(Limits.MAX_PEOPLE_BATCH) { index ->
             if (index > 0) model.addPerson()
             model.updatePerson(model.state.value.peopleInput.last().copy(firstName = "Draft $index"))
         }

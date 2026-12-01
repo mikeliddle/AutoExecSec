@@ -118,7 +118,7 @@ class ReminderViewModel(application: Application) : AndroidViewModel(application
             peopleProblems = mutable.value.peopleProblems.filterNot { it.key == row.key })
     }
     fun addPerson() {
-        if (mutable.value.peopleInput.size < Limits.MAX_BATCH)
+        if (mutable.value.peopleInput.size < Limits.MAX_PEOPLE_BATCH)
             mutable.value = mutable.value.copy(peopleInput = mutable.value.peopleInput + PersonInput())
     }
     fun removePerson(key: String) {
@@ -131,7 +131,7 @@ class ReminderViewModel(application: Application) : AndroidViewModel(application
         val filled = rows.filterNot { it.blank }
         mutable.value = when {
             rows.any { it.original?.id == person.id } -> mutable.value
-            filled.size >= Limits.MAX_BATCH -> mutable.value.copy(feedback = "Save or remove a row before editing another person.")
+            filled.size >= Limits.MAX_PEOPLE_BATCH -> mutable.value.copy(feedback = "Save or remove a row before editing another person.")
             else -> mutable.value.copy(peopleInput = filled + input)
         }
     }

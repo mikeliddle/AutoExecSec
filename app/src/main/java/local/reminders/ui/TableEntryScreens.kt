@@ -119,7 +119,7 @@ internal fun PeopleScreen(model: ReminderViewModel, state: UiState, openSchedule
     } }
     state.peopleProblems.filter { it.key.isEmpty() }.forEach { Text(it.detail, color = MaterialTheme.colorScheme.error) }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        OutlinedButton(onClick = model::addPerson, enabled = !state.busy && state.peopleInput.size < Limits.MAX_BATCH) { Text("Add person") }
+        OutlinedButton(onClick = model::addPerson, enabled = !state.busy && state.peopleInput.size < Limits.MAX_PEOPLE_BATCH) { Text("Add person") }
         Button(onClick = { if (model.validatePeopleTable()) save = true }, enabled = !state.busy) { Text("Save people") }
     }
     if (save) Confirm("Save people?", "Changed people lose pending approval. Check every number; it is not verified as belonging to this person.",
@@ -130,7 +130,7 @@ internal fun PeopleScreen(model: ReminderViewModel, state: UiState, openSchedule
     if (state.incomingPeople != null) Confirm("Replace unsaved rows?", "The imported rows will replace your unsaved People table. Saved people are unchanged until you save.",
         "Replace rows", { model.resolveTableImport(true, false) }, { model.resolveTableImport(true, true) })
     Details("CSV formats & identity") {
-        Text("FirstName,LastName,phone\nAlex,Example,2025550101\n\nLegacy id,name,phone also works. Import loads editable rows, not saved people. Exact name + number reuses a saved identity. To change a saved number, use Edit below. Up to 40 rows.")
+        Text("FirstName,LastName,phone\nAlex,Example,2025550101\n\nLegacy id,name,phone also works. Import loads editable rows, not saved people. Exact name + number reuses a saved identity. To change a saved number, use Edit below. Up to ${Limits.MAX_PEOPLE_BATCH} rows.")
     }
     Section("Saved people", "${state.recipients.size} saved")
     state.recipients.forEach { person ->

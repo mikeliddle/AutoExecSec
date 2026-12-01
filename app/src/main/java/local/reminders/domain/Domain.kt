@@ -38,6 +38,7 @@ data class PromptSettings(
 object Limits {
     const val MAX_IMPORT_BYTES = 128 * 1024
     const val MAX_BATCH = 40
+    const val MAX_PEOPLE_BATCH = 500
     const val MAX_SEGMENTS = 6
     const val MAX_GROUP = 20
     const val GRACE_MILLIS = 15 * 60 * 1000L
@@ -106,7 +107,8 @@ object Csv {
     fun records(text: String, required: Set<String>): List<Map<String, String>> =
         records(text, listOf(required)).second
 
-    fun records(text: String, formats: List<Set<String>>, groupColumns: Boolean = false): Pair<Set<String>, List<Map<String, String>>> {
+    fun records(text: String, formats: List<Set<String>>, groupColumns: Boolean = false,
+        maxRows: Int = Limits.MAX_BATCH): Pair<Set<String>, List<Map<String, String>>> {
         val rows = parse(text)
         require(rows.isNotEmpty()) { "Add a CSV header and at least one data row." }
         val header = rows.first().map { it.lowercase(Locale.ROOT) }
@@ -124,7 +126,7 @@ object Csv {
         require((2..highest).all { "name$it" in numbered }) { "Number name columns consecutively: Name, Name2, Name3." }
         require(numbered.isEmpty() || "name" in required) { "Group names require the Date,Time,Name format." }
         require(rows.size > 1) { "CSV contains no data rows." }
-        require(rows.size <= Limits.MAX_BATCH + 1) { "Import at most ${Limits.MAX_BATCH} rows at a time." }
+        require(rows.size <= maxRows + 1) { "Import at most $maxRows rows at a time." }
         return required to rows.drop(1).mapIndexed { index, row ->
             require(row.size == header.size) { "Row ${index + 2}: column count does not match the header." }
             header.zip(row).toMap().filterKeys { it in required || it in numbered }
@@ -179,7 +181,8 @@ object Importer {
     }
 
     fun recipients(text: String, country: String, existing: List<Recipient> = emptyList()): List<Recipient> {
-        val (format, records) = Csv.records(text, listOf(setOf("firstname", "lastname", "phone"), setOf("id", "name", "phone")))
+        val (format, records) = Csv.records(text, listOf(setOf("firstname", "lastname", "phone"), setOf("id", "name", "phone")),
+            maxRows = Limits.MAX_PEOPLE_BATCH)
         val simple = "firstname" in format
         val result = records.map {
             if (simple) namedRecipient(it.getValue("firstname"), it.getValue("lastname"),
