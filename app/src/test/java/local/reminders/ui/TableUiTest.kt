@@ -83,6 +83,10 @@ class TableUiTest {
         ui.onNodeWithText("Cancel", substring = false).performClick()
         ui.onAllNodes(isToggleable()).assertCountEquals(0)
         ui.onNodeWithText("Shared conversation").assertDoesNotExist()
+        ui.onNodeWithText("Check every text").assertDoesNotExist()
+        ui.onNodeWithText("These exact values will be frozen", substring = true).assertDoesNotExist()
+        ui.onNodeWithText("For this batch.", substring = true).assertDoesNotExist()
+        ui.onNodeWithText("SIM:", substring = true).assertDoesNotExist()
         ui.onNodeWithText("Approve 1 reminders").performScrollTo().assertIsEnabled().performClick()
         ui.onNodeWithText("Approve automated sending?").assertExists()
         ui.onNodeWithText("Keep unchanged").performClick()
@@ -181,12 +185,15 @@ class TableUiTest {
         ui.onNodeWithText("First name · 1").performScrollTo().assertTextContains("Unsaved")
         ui.onNode(hasText("Schedule") and hasClickAction()).performClick()
         ui.onNodeWithContentDescription("Go back").assertDoesNotExist()
-        ui.onNodeWithText("Name 1 · appointment 1").performTextInput("Unresolved Example")
+        ui.runOnIdle {
+            model.updateAppointmentInput(model.state.value.appointmentInput.single().copy(names = listOf("Unresolved Example")))
+        }
         ui.onNodeWithText("Review messages").performScrollTo().performClick()
         ui.runOnIdle {
             assertTrue("Unexpected review state: ${model.state.value}",
                 model.state.value.appointmentProblems.isNotEmpty())
         }
+
         ui.onNodeWithText("Use yyyy-MM-dd.").performScrollTo().assertIsDisplayed()
         ui.onNode(hasText("Announce") and hasClickAction()).performClick()
         ui.onNodeWithText("Announcements").assertIsDisplayed()
@@ -205,6 +212,62 @@ class TableUiTest {
         assertEquals(1, db.dao().recipients().size)
         ui.onNodeWithText("First name · 1").performScrollTo().assertTextContains("Unsaved")
         ui.onNodeWithText("Alex Example").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun appointmentNameOpensSearchWithSavedPeopleAndKeepsExactGroupSelections() {
+        val model = ReminderViewModel(ApplicationProvider.getApplicationContext())
+        val alex = Recipient("alex1", "Alex Example", "+12025550101")
+        val other = alex.copy(id = "alex2", phone = "+12025550102")
+        val same = other.copy(id = "alex3")
+        val people = listOf(alex, other, same, Recipient("sam", "Sam Example", "+12025550103"))
+        ui.setContent {
+            val state by model.state.collectAsState()
+            ReminderTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    ScheduleTable(model, state.copy(loading = false, recipients = people))
+                }
+            }
+        }
+        ui.onNodeWithText("Name 1 · appointment 1").performClick()
+        ui.onNodeWithText("Search people", substring = false).performScrollTo().assertIsDisplayed()
+        ui.onNode(hasScrollToIndexAction()).performScrollToIndex(3)
+        ui.onNodeWithText("Sam Example", substring = true).assertExists()
+        ui.onNodeWithText("Search people").performScrollTo().performTextInput("0102")
+        ui.onNodeWithText("Sam Example", substring = true).assertDoesNotExist()
+        ui.onNodeWithText("ID: alex2", substring = true).performClick()
+        assertEquals("alex2", model.state.value.appointmentInput.single().selectedPeople[0])
+        ui.onNodeWithText("Add group member").performScrollTo().performClick()
+        ui.onNodeWithText("Name 2 · appointment 1").performScrollTo().performClick()
+        ui.onNodeWithText("Search people").performScrollTo().performTextInput("Sam")
+        ui.onNodeWithText("Sam Example", substring = true).performClick()
+        assertEquals(mapOf(0 to "alex2", 1 to "sam"), model.state.value.appointmentInput.single().selectedPeople)
+        ui.onNodeWithText("Name 1 · appointment 1").performScrollTo().performClick()
+        ui.onNodeWithText("Search people").performTextInput("not-present")
+        ui.onNodeWithText("No matching people.").assertIsDisplayed()
+        ui.onNodeWithText("Close search").performScrollTo().performClick()
+        assertEquals("alex2", model.state.value.appointmentInput.single().selectedPeople[0])
+        ui.onNodeWithContentDescription("Remove group member 2 from appointment 1").performScrollTo().performClick()
+        assertEquals(mapOf(0 to "alex2"), model.state.value.appointmentInput.single().selectedPeople)
+    }
+
+    @Test fun setupHidesSoleSimButKeepsMultipleChoiceAndNoSimDiagnostics() {
+        val model = ReminderViewModel(ApplicationProvider.getApplicationContext())
+        val state = androidx.compose.runtime.mutableStateOf(UiState(loading = false,
+            settings = AppSettings(subscriptionId = 17),
+            capabilities = Capabilities(emptyList(), listOf(SimChoice(17, "Only SIM")))))
+        ui.setContent { ReminderTheme { ReminderApp(model, state.value, false, {}) } }
+        ui.onNodeWithContentDescription("Open setup").performClick()
+        ui.onNodeWithText("Sending SIM").assertDoesNotExist()
+        ui.onNodeWithText("Only SIM", substring = true).assertDoesNotExist()
+        ui.runOnIdle {
+            state.value = state.value.copy(capabilities = Capabilities(emptyList(),
+                listOf(SimChoice(17, "First SIM"), SimChoice(21, "Second SIM"))))
+        }
+        ui.onNodeWithText("Change sending SIM").performScrollTo().performClick()
+        ui.onNodeWithText("Use Second SIM · ID 21").assertExists()
+        ui.onNodeWithText("Close").performClick()
+        ui.runOnIdle { state.value = state.value.copy(capabilities = Capabilities(listOf("SIM unavailable"), emptyList())) }
+        ui.onNodeWithText("No active SIM available to select.").performScrollTo().assertIsDisplayed()
     }
     @Test
     @Config(qualifiers = "w360dp-h800dp")
@@ -262,6 +325,7 @@ class TableUiTest {
             }
         }
         ui.onNodeWithText("Send 1 separate SMS").performScrollTo().assertIsNotEnabled()
+        ui.onNodeWithText("SIM:", substring = true).assertDoesNotExist()
         ui.onNode(hasText("I verified every number", substring = true) and isToggleable()).assertDoesNotExist()
         ui.onNode(hasText("I checked my actual carrier/plan", substring = true) and isToggleable()).performScrollTo().performClick()
         ui.onNodeWithText("Send 1 separate SMS").performScrollTo().assertIsEnabled().performClick()

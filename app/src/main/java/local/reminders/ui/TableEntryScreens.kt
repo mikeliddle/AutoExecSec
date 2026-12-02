@@ -123,7 +123,7 @@ internal fun PeopleScreen(model: ReminderViewModel, state: UiState, openSchedule
         TextButton(onClick = openSchedule, enabled = !state.busy) { Text("Continue to schedule") }
     }
     Details("CSV formats & identity") {
-        Text("FirstName,LastName,phone\nAlex,Example,2025550101\n\nLegacy id,name,phone also works. Valid imports save immediately; unsaved table edits are kept. Exact name + number reuses a saved identity. To change a saved number, use Edit below. Up to ${Limits.MAX_PEOPLE_BATCH} rows.")
+        Text("FirstName,LastName,phone\nAlex,Example,2025550101\n\nLegacy id,name,phone also works. Exact name + number reuses a saved identity. To change a saved number, use Edit below. Up to ${Limits.MAX_PEOPLE_BATCH} rows.")
     }
     Section("Saved people", "${state.recipients.size} saved")
     state.recipients.forEach { person ->
@@ -143,10 +143,7 @@ internal fun PeopleScreen(model: ReminderViewModel, state: UiState, openSchedule
 @Composable
 internal fun ScheduleTable(model: ReminderViewModel, state: UiState) {
     var selecting by remember { mutableStateOf<Pair<String, Int>?>(null) }
-    var search by remember { mutableStateOf("") }
     TableHeading("Schedule", !state.busy, model::readFile, model::loadAppointmentTable)
-    Text("Imports save for review automatically. Review and approve each message before anything sends.",
-        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     ScheduleLeadTime(state, model::setLeadTime)
     state.appointmentInput.forEachIndexed { index, row -> key(row.key) {
         fun error(field: String) = state.appointmentProblems.firstOrNull { it.key == row.key && it.field == field }?.detail
@@ -158,15 +155,31 @@ internal fun ScheduleTable(model: ReminderViewModel, state: UiState) {
                 "Date · ${index + 1}", "Time · ${index + 1}", error("date"), error("time"))
             row.names.forEachIndexed { member, name ->
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Cell(name, "Name ${member + 1} · appointment ${index + 1}", !state.busy,
-                        { value -> model.updateAppointmentInput(row.copy(names = row.names.mapIndexed { i, old -> if (i == member) value else old })) },
-                        Modifier.weight(1f), error("name$member"), trailing = {
-                            IconButton(enabled = !state.busy, onClick = { search = ""; selecting = row.key to member }) {
-                                Icon(Icons.Default.PersonSearch, "Choose person ${member + 1} for appointment ${index + 1}")
+                    Column(Modifier.weight(1f)) {
+                        OutlinedButton(enabled = !state.busy, onClick = { selecting = row.key to member },
+                            modifier = Modifier.fillMaxWidth()) {
+                            val person = state.recipients.singleOrNull { it.id == row.selectedPeople[member] }
+                            Column(Modifier.weight(1f)) {
+                                Text("Name ${member + 1} · appointment ${index + 1}", style = MaterialTheme.typography.labelMedium)
+                                Text(person?.name ?: name.ifBlank { "Choose person" })
+                                person?.let { Text(it.phone, style = MaterialTheme.typography.bodySmall) }
                             }
-                        })
+                            Icon(Icons.Default.PersonSearch, null)
+                        }
+                        if (selecting == (row.key to member)) {
+                            PersonSearch(state.recipients, !state.busy, { selecting = null }) { person ->
+                                model.updateAppointmentInput(row.copy(names = row.names.mapIndexed { n, old ->
+                                    if (n == member) person.name else old
+                                }, selectedPeople = row.selectedPeople + (member to person.id)))
+                                selecting = null
+                            }
+                        }
+                        error("name$member")?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    }
                     if (member > 0) IconButton(onClick = {
-                        model.updateAppointmentInput(row.copy(names = row.names.filterIndexed { i, _ -> i != member }))
+                        model.updateAppointmentInput(row.copy(names = row.names.filterIndexed { i, _ -> i != member },
+                            selectedPeople = row.selectedPeople.filterKeys { it != member }
+                                .mapKeys { (index, _) -> if (index > member) index - 1 else index }))
                     }, enabled = !state.busy) { Icon(Icons.Default.RemoveCircleOutline, "Remove group member ${member + 1} from appointment ${index + 1}") }
                 }
             }
@@ -188,27 +201,28 @@ internal fun ScheduleTable(model: ReminderViewModel, state: UiState) {
     }
     if (state.incomingAppointments != null) Confirm("Replace unsaved rows?", "Importing will save these appointments and replace your unsaved Schedule table. Keep unchanged to retain your edits. No reminders will be approved.",
         "Import and replace", { model.resolveScheduleImport(false) }, { model.resolveScheduleImport(true) })
-    selecting?.let { (key, member) ->
-        AlertDialog(onDismissRequest = { selecting = null }, title = { Text("Choose person") },
-            text = {
-                Column {
-                    OutlinedTextField(search, { search = it }, label = { Text("Find person") }, singleLine = true)
-                    androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 320.dp)) {
-                        val matches = state.recipients.filter { it.name.contains(search, true) || it.phone.contains(search) }
-                        items(matches.size) { i ->
-                            val person = matches[i]
-                            TextButton(onClick = {
-                                state.appointmentInput.singleOrNull { it.key == key }?.let { row ->
-                                    model.updateAppointmentInput(row.copy(names = row.names.mapIndexed { n, old ->
-                                        if (n == member) person.name else old
-                                    }, nameOnly = true))
-                                }
-                                selecting = null
-                            }, modifier = Modifier.fillMaxWidth()) { Text("${person.name}\n${person.phone}") }
-                        }
-                        if (matches.isEmpty()) item { Text("No people found. Add them in People.") }
-                    }
+}
+
+@Composable
+internal fun PersonSearch(people: List<Recipient>, enabled: Boolean, dismiss: () -> Unit,
+    select: (Recipient) -> Unit) {
+    var search by remember { mutableStateOf("") }
+    val matches = people.filter { it.name.contains(search, true) || it.phone.contains(search) }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(search, { search = it }, label = { Text("Search people") },
+            enabled = enabled, singleLine = true, modifier = Modifier.fillMaxWidth())
+        androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxWidth().heightIn(max = 240.dp)) {
+            items(matches.size) { index ->
+                val person = matches[index]
+                val duplicate = people.count { it.name == person.name && it.phone == person.phone } > 1
+                TextButton(onClick = { select(person) }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
+                    Text("${person.name}\n${person.phone}" + if (duplicate) "\nID: ${person.id}" else "")
                 }
-            }, confirmButton = { TextButton(onClick = { selecting = null }) { Text("Close") } })
+            }
+            if (matches.isEmpty()) item {
+                Text(if (people.isEmpty()) "No saved people. Add them in People." else "No matching people.")
+            }
+        }
+        TextButton(onClick = dismiss, modifier = Modifier.align(Alignment.End)) { Text("Close search") }
     }
 }

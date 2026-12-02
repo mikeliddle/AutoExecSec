@@ -93,6 +93,18 @@ class PlatformTest {
         assertEquals(120L, SettingsCodec.decode(SettingsCodec.encode(previous)).leadMinutes)
     }
 
+    @Test fun legacyLeadDefaultAdopts60OnceButOtherAndNewExplicitValuesSurvive() {
+        fun legacy(minutes: Long) = org.json.JSONObject(SettingsCodec.encode(AppSettings(leadMinutes = minutes)))
+            .apply { remove("leadDefaultVersion") }.toString()
+        assertEquals(60L, SettingsCodec.decode(legacy(120)).leadMinutes)
+        assertEquals(45L, SettingsCodec.decode(legacy(45)).leadMinutes)
+        assertEquals(60L, SettingsCodec.decode(null).leadMinutes)
+        val migrated = SettingsCodec.migrateLeadDefault(legacy(120))
+        assertEquals(migrated, SettingsCodec.migrateLeadDefault(migrated))
+        val intentional = SettingsCodec.encode(SettingsCodec.decode(migrated).copy(leadMinutes = 120))
+        assertEquals(120L, SettingsCodec.decode(SettingsCodec.migrateLeadDefault(intentional)).leadMinutes)
+    }
+
     @Test fun batchTemplateAndDelayRoundTripAndLegacySettingsUseDefaults() {
         val settings = AppSettings(broadcastTemplate = "Hi {FirstName} {LastName}.", broadcastDelaySeconds = 37)
         assertEquals(settings, SettingsCodec.decode(SettingsCodec.encode(settings)))

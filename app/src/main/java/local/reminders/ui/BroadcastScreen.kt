@@ -119,8 +119,10 @@ internal fun BroadcastScreen(model: ReminderViewModel, state: UiState, openPeopl
             state.settings.subscriptionId == preview.subscriptionId
         Section("Review ${preview.recipients.size} individual SMS",
             "Check every rendered message and number. Nothing sends until you acknowledge and confirm.")
-        Text("SIM: ${sim?.label ?: "Unavailable"} (subscription ${preview.subscriptionId})\n" +
-            "${preview.totalSegments} total SMS segments.\n" +
+        if (state.showSim(preview.subscriptionId))
+            Text("SIM: ${sim?.label ?: "Unavailable"} (subscription ${preview.subscriptionId})",
+                style = MaterialTheme.typography.bodyMedium)
+        Text("${preview.totalSegments} total SMS segments.\n" +
             "Minimum delay: ${preview.delaySeconds} seconds after each recipient's submission results.\n" +
             "${preview.delaySeconds * (preview.recipients.size - 1)} seconds of configured waits, before throttle/Android delays. " +
             "Long waits can leave queued recipients expired rather than sent.\n" +

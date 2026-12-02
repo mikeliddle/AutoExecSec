@@ -250,14 +250,15 @@ private fun QueueScreen(model: ReminderViewModel, state: UiState, import: () -> 
     if (appointments.isNotEmpty()) {
         appointments.sortedWith(compareBy<ReminderRecord> { it.state != ReminderState.PENDING }.thenBy { it.sendAt }).forEach { record ->
             ReminderItem(record, !state.busy, { model.cancel(record.id) }, { model.edit(record, import) },
-                { model.acknowledgeUncertain(record.id) })
+                { model.acknowledgeUncertain(record.id) }, state.showSim(record.subscriptionId))
             HorizontalDivider()
         }
     }
 }
 
 @Composable
-private fun ReminderItem(record: ReminderRecord, enabled: Boolean, cancel: () -> Unit, edit: () -> Unit, acknowledge: () -> Unit) {
+private fun ReminderItem(record: ReminderRecord, enabled: Boolean, cancel: () -> Unit, edit: () -> Unit, acknowledge: () -> Unit,
+    showSim: Boolean) {
     var confirming by remember(record.id) { mutableStateOf<String?>(null) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -268,7 +269,8 @@ private fun ReminderItem(record: ReminderRecord, enabled: Boolean, cancel: () ->
                     style = MaterialTheme.typography.labelMedium)
             }
         }
-        Text(record.recipients.joinToString("\n") { "${it.name}: ${it.phone}" } + "\nSIM ${record.subscriptionId}", style = MaterialTheme.typography.bodyMedium)
+        Text(record.recipients.joinToString("\n") { "${it.name}: ${it.phone}" } +
+            if (showSim) "\nSIM ${record.subscriptionId}" else "", style = MaterialTheme.typography.bodyMedium)
         Text("Appointment: ${stamp(record.appointmentAt, record.zone)}\nSend: ${stamp(record.sendAt, record.zone)}\nZone: ${record.zone}",
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(record.message, style = MaterialTheme.typography.bodyLarge)
@@ -349,7 +351,6 @@ private fun ReviewScreen(model: ReminderViewModel, state: UiState, setup: () -> 
     var unappliedEdits = false
     ScheduleLeadTime(state, model::setLeadTime)
     ScheduleTemplatePicker(state, model::selectScheduledTemplate, templates)
-    Section("Check every text", "These exact values will be frozen when approved. Changing recipient, template or appointment requires fresh approval.")
     state.review.forEachIndexed { rowIndex, row ->
         var editingTime by remember(row.source.line) { mutableStateOf(false) }
         var date by remember(row.source) { mutableStateOf(row.source.date) }
@@ -391,10 +392,8 @@ private fun ReviewScreen(model: ReminderViewModel, state: UiState, setup: () -> 
         Notice("Approval is blocked", state.sendingBlockers.joinToString("\n"), true)
         OutlinedButton(onClick = setup, enabled = !state.busy && !unappliedEdits) { Text("Set up sending") }
     }
-    Text("SIM: ${selectedSim?.label ?: "Choose a SIM in Setup"}" +
-        (if (state.capabilities?.subscriptions?.size == 1 && selectedSim != null) " (only active SIM, selected automatically for new approvals)" else "") +
-        "\nLead time: ${state.leadTimeInput ?: state.settings.leadMinutes} minutes",
-        style = MaterialTheme.typography.bodyMedium)
+    if (state.showSim(state.settings.subscriptionId))
+        Text("SIM: ${selectedSim?.label ?: "Choose a SIM in Setup"}", style = MaterialTheme.typography.bodyMedium)
     Button(onClick = { confirm = true }, modifier = Modifier.fillMaxWidth(),
         enabled = !state.busy && !unappliedEdits && drafts.isNotEmpty() && draftResult.second == null && segmentError == null && approvalReady) {
         Text("Approve ${state.review.size} reminders")
@@ -425,7 +424,7 @@ internal fun ScheduleLeadTime(state: UiState, change: (String) -> Unit) {
         label = { Text("Lead time (minutes)") }, enabled = !state.busy, singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         isError = error != null,
-        supportingText = { Text(error ?: "For this batch. Approved messages keep their frozen send times.") },
+        supportingText = error?.let { { Text(it) } },
         modifier = Modifier.fillMaxWidth())
 }
 
@@ -535,12 +534,11 @@ private fun SetupScreen(model: ReminderViewModel, state: UiState, openQueue: () 
         Text("SMS access requires installer allowlisting and Android approval; sideloading alone is not enough. No default SMS role, app internet, contacts or inbox access. Groups use carrier MMS, not RCS; replies stay in Messages.")
     }
     HorizontalDivider()
-    Section("Sending SIM")
     val subscriptions = state.capabilities?.subscriptions.orEmpty()
     val selectedSim = subscriptions.singleOrNull { it.id == state.settings.subscriptionId }
+    if (subscriptions.size != 1) {
+    Section("Sending SIM")
     if (subscriptions.isEmpty()) Text("No active SIM available to select.")
-    else if (subscriptions.size == 1 && selectedSim != null) Text(
-        "${selectedSim.label} · only active SIM")
     else {
         if (selectedSim != null) Text("Selected: ${selectedSim.label}")
         OutlinedButton(onClick = { simPicker = true }, enabled = !state.busy) {
@@ -562,6 +560,7 @@ private fun SetupScreen(model: ReminderViewModel, state: UiState, openQueue: () 
     }, confirmButton = { TextButton(onClick = { simPicker = false }) { Text("Close") } })
     Text("Approved reminders keep their SIM; they never silently switch.", style = MaterialTheme.typography.bodySmall)
     HorizontalDivider()
+    }
     Section("Preferences")
     Details("Appointment messages & timing") {
     OutlinedTextField(country, { country = it.uppercase(Locale.ROOT) }, label = { Text("Phone country · two-letter code") },

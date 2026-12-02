@@ -17,7 +17,9 @@ class ReminderRuntime private constructor(context: Context, databaseProvider: (C
     private val owner = UUID.randomUUID().toString()
     private val lock = ReentrantLock()
     private val receiverFailure = java.util.concurrent.atomic.AtomicReference<BackgroundFailure?>()
-    private val database by lazy { databaseProvider(this.context) }
+    private val database by lazy {
+        databaseProvider(this.context).also { Transactions(it).migrateLeadDefault() }
+    }
     private val dao get() = database.dao()
     private val transactions get() = Transactions(database)
     val store = ReminderStore { database }

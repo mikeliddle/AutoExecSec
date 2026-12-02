@@ -152,6 +152,7 @@ internal abstract class RuntimeDatabase : RoomDatabase() {
 internal object SettingsCodec {
     fun encode(s: AppSettings): String = JSONObject().apply {
         put("country", s.country); put("template", s.template); put("lead", s.leadMinutes)
+        put("leadDefaultVersion", 1)
         put("sim", s.subscriptionId); put("enabled", s.promptEnabled)
         put("weekdays", JSONArray(s.promptWeekdays.map { it.value }))
         put("time", s.promptTime.toString()); put("dates", JSONArray(s.promptDates.map { it.toString() }))
@@ -160,9 +161,18 @@ internal object SettingsCodec {
         put("groupTemplates", JSONObject().apply { s.groupTemplates.forEach { (count, template) -> put(count.toString(), template) } })
         put("broadcastTemplate", s.broadcastTemplate); put("broadcastDelaySeconds", s.broadcastDelaySeconds)
     }.toString()
+    fun migrateLeadDefault(raw: String?): String? {
+        if (raw == null) return null
+        val settings = JSONObject(raw)
+        if (settings.optInt("leadDefaultVersion", 0) >= 1) return raw
+        if (settings.getLong("lead") == 120L) settings.put("lead", 60)
+        settings.put("leadDefaultVersion", 1)
+        return settings.toString()
+    }
+
     fun decode(raw: String?): AppSettings {
         if (raw == null) return AppSettings()
-        val j = JSONObject(raw)
+        val j = JSONObject(migrateLeadDefault(raw)!!)
         val days = j.getJSONArray("weekdays")
         val dates = j.getJSONArray("dates")
         return AppSettings(j.getString("country"), j.getString("template"), j.getLong("lead"),

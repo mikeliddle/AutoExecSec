@@ -7,6 +7,12 @@ import java.util.concurrent.Callable
 internal class Transactions(private val db: RuntimeDatabase) {
     private val dao get() = db.dao()
 
+    fun migrateLeadDefault() = db.runInTransaction {
+        val raw = dao.value("settings")
+        val migrated = SettingsCodec.migrateLeadDefault(raw)
+        if (migrated != null && migrated != raw) dao.putValue(StoredValue("settings", migrated))
+    }
+
     fun importPeople(text: String, country: String, now: Long): List<Recipient> = db.runInTransaction(Callable {
         val people = Importer.recipients(text, country, dao.recipients().map { it.model() })
         saveRecipients(people, now)

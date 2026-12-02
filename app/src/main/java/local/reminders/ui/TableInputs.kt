@@ -28,7 +28,8 @@ data class AppointmentInput(
     val time: String = "",
     val names: List<String> = listOf(""),
     val zone: String = ZoneId.systemDefault().id,
-    val nameOnly: Boolean = true
+    val nameOnly: Boolean = true,
+    val selectedPeople: Map<Int, String> = emptyMap()
 ) {
     val blank get() = date.isBlank() && time.isBlank() && names.all { it.isBlank() }
     fun source(line: Int) = ScheduleRow(line, names.first().trim(), date.trim(), time.trim(), zone,

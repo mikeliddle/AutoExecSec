@@ -49,6 +49,8 @@ data class UiState(
 ) {
     fun leadMinutes(): Long = (leadTimeInput ?: settings.leadMinutes.toString()).toLongOrNull()
         ?.takeIf { it in 1..1440 } ?: throw IllegalArgumentException("Lead time must be 1-1440 whole minutes.")
+
+    fun showSim(subscriptionId: Int): Boolean = capabilities?.subscriptions?.singleOrNull()?.id != subscriptionId
 }
 
 class ReminderViewModel internal constructor(application: Application, private val runtime: ReminderRuntime) : AndroidViewModel(application) {
@@ -130,7 +132,10 @@ class ReminderViewModel internal constructor(application: Application, private v
     }
     fun backToTable() {
         mutable.value = mutable.value.copy(
-            appointmentInput = mutable.value.review.map { AppointmentInput.from(it.source) },
+            appointmentInput = mutable.value.review.map { row ->
+                AppointmentInput.from(row.source).copy(selectedPeople =
+                    row.recipientIds.mapIndexedNotNull { index, id -> id?.let { index to it } }.toMap())
+            },
             appointmentProblems = emptyList(), review = emptyList())
     }
     fun updatePerson(row: PersonInput) {
@@ -179,7 +184,7 @@ class ReminderViewModel internal constructor(application: Application, private v
             val rows = TableInputs.importAppointments(text, ZoneId.systemDefault())
             val current = mutable.value.appointmentInput.filterNot { it.blank }.mapIndexed { i, row -> row.source(i).copy(line = 0) }
             val saved = mutable.value.importedSchedule.map { it.copy(line = 0) }
-            if (current.isNotEmpty() && current != saved) {
+            if (current.isNotEmpty() && (current != saved || mutable.value.appointmentInput.any { it.selectedPeople.isNotEmpty() })) {
                 scheduleImportCompletion = onImported
                 mutable.value = mutable.value.copy(incomingAppointments = rows)
             } else saveAppointmentImport(rows, onImported)
@@ -214,9 +219,18 @@ class ReminderViewModel internal constructor(application: Application, private v
         mutable.value = mutable.value.copy(peopleInput = listOf(PersonInput()), peopleProblems = emptyList(), review = emptyList())
     }
     fun reviewTable() {
-        val result = TableInputs.appointments(mutable.value.appointmentInput)
+        val inputs = mutable.value.appointmentInput
+        val result = TableInputs.appointments(inputs)
         mutable.value = mutable.value.copy(appointmentProblems = result.problems)
-        if (result.problems.isEmpty()) setReview(result.values)
+        if (result.problems.isEmpty()) {
+            setReview(result.values)
+            mutable.value = mutable.value.copy(review = mutable.value.review.map { row ->
+                val selected = inputs[row.source.line - 1].selectedPeople
+                row.copy(recipientIds = row.recipientIds.mapIndexed { member, matched ->
+                    selected[member] ?: matched
+                })
+            })
+        }
     }
     private fun setReview(rows: List<ScheduleRow>) {
         mutable.value = mutable.value.copy(scheduledTemplate = null, review = rows.map {

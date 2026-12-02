@@ -54,6 +54,24 @@ class TransactionsTest {
             broadcastDelaySeconds = 5)
     }
 
+    @Test fun leadDefaultUpgradePersistsOnceWithoutChangingApprovedTimesOrCoverage() {
+        val legacy = org.json.JSONObject(SettingsCodec.encode(AppSettings(leadMinutes = 120)))
+            .apply { remove("leadDefaultVersion") }.toString()
+        db.dao().putValue(StoredValue("settings", legacy))
+        tx.approve(listOf(row()), now)
+        val before = db.dao().reminders()
+        val coverage = db.dao().coverage()
+        tx.migrateLeadDefault()
+        assertEquals(60L, SettingsCodec.decode(db.dao().value("settings")).leadMinutes)
+        assertEquals(1, org.json.JSONObject(db.dao().value("settings")!!).getInt("leadDefaultVersion"))
+        assertEquals(before, db.dao().reminders())
+        assertEquals(coverage, db.dao().coverage())
+        db.dao().putValue(StoredValue("settings", SettingsCodec.encode(AppSettings(leadMinutes = 120))))
+        tx.migrateLeadDefault()
+        assertEquals(120L, SettingsCodec.decode(db.dao().value("settings")).leadMinutes)
+        assertEquals(before, db.dao().reminders())
+    }
+
     @Test fun importedScheduleIsAtomicUnapprovedAndCannotRewriteFrozenReminders() {
         tx.approve(listOf(group()), now)
         val before = db.dao().reminders()

@@ -63,6 +63,53 @@ class TableViewModelTest {
         assertEquals(60L, model.state.value.settings.leadMinutes)
     }
 
+    @Test fun selectedDuplicateNameKeepsExactIdentityThroughReviewAndBack() {
+        val first = RecipientEntity("one", "Alex Example", "+12025550101")
+        val second = first.copy(id = "two", phone = "+12025550102")
+        db.dao().putRecipient(first)
+        db.dao().putRecipient(second)
+        val model = model()
+        model.refresh()
+        await(model)
+        model.updateAppointmentInput(model.state.value.appointmentInput.single().copy(
+            date = "2030-05-03", time = "14:00", zone = "UTC", names = listOf("Alex Example"),
+            selectedPeople = mapOf(0 to "two")))
+        model.reviewTable()
+        assertEquals(listOf("two"), model.state.value.review.single().recipientIds)
+        assertEquals(second.phone, model.drafts().single().recipients.single().phone)
+        model.backToTable()
+        model.reviewTable()
+        assertEquals(listOf("two"), model.state.value.review.single().recipientIds)
+        assertEquals(60 * 60_000L, model.drafts().single().let { it.appointmentAt - it.sendAt })
+    }
+
+    @Test fun simVisibilityHidesOnlyTheSingleMatchingSubscription() {
+        val state = UiState(capabilities = Capabilities(emptyList(), listOf(SimChoice(17, "SIM"))))
+        assertFalse(state.showSim(17))
+        assertTrue(state.showSim(21))
+        assertTrue(state.copy(capabilities = null).showSim(17))
+        assertTrue(state.copy(capabilities = Capabilities(emptyList(), emptyList())).showSim(17))
+        assertTrue(state.copy(capabilities = Capabilities(emptyList(), listOf(SimChoice(17, "A"), SimChoice(21, "B")))).showSim(17))
+    }
+
+    @Test fun upgradedSavedLeadIsVisibleAndMatchesNewDraftScheduling() {
+        val legacy = org.json.JSONObject(SettingsCodec.encode(AppSettings(leadMinutes = 120)))
+            .apply { remove("leadDefaultVersion") }.toString()
+        db.dao().putValue(StoredValue("settings", legacy))
+        db.dao().putRecipient(RecipientEntity("alex", "Alex Example", "+12025550101"))
+        val model = model()
+        model.refresh()
+        await(model)
+        assertEquals(60L, model.state.value.leadMinutes())
+        assertEquals(60L, model.state.value.settings.leadMinutes)
+        assertEquals(1, org.json.JSONObject(db.dao().value("settings")!!).getInt("leadDefaultVersion"))
+        model.updateAppointmentInput(model.state.value.appointmentInput.single().copy(
+            date = "2030-05-03", time = "14:00", zone = "UTC", names = listOf("Alex Example")))
+        model.reviewTable()
+        val draft = model.drafts().single()
+        assertEquals(60 * 60_000L, draft.appointmentAt - draft.sendAt)
+        assertTrue(db.dao().reminders().isEmpty())
+    }
     @Test fun editingSavedPeopleRespectsRowLimitWithoutDroppingDrafts() {
         val model = model()
         repeat(Limits.MAX_PEOPLE_BATCH) { index ->
